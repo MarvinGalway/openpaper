@@ -18,6 +18,7 @@ AWS_REGION = os.environ.get("AWS_REGION", "us-east-1")
 S3_BUCKET_NAME = os.environ.get("S3_BUCKET_NAME")
 CLOUDFLARE_BUCKET_NAME = os.environ.get("CLOUDFLARE_BUCKET_NAME")
 UPLOAD_DIR = os.environ.get("UPLOAD_DIR", "uploads")
+AWS_ENDPOINT_URL = os.environ.get("AWS_ENDPOINT_URL")
 
 
 class S3Service:
@@ -25,14 +26,26 @@ class S3Service:
 
     def __init__(self):
         """Initialize S3 client"""
+        extra: dict = {"endpoint_url": AWS_ENDPOINT_URL} if AWS_ENDPOINT_URL else {}
         self.s3_client = boto3.client(
             "s3",
             aws_access_key_id=AWS_ACCESS_KEY_ID,
             aws_secret_access_key=AWS_SECRET_ACCESS_KEY,
             region_name=AWS_REGION,
+            **extra,
         )
         self.bucket_name = S3_BUCKET_NAME
         self.cloudflare_bucket_name = CLOUDFLARE_BUCKET_NAME
+
+    def _build_file_url(self, object_key: str) -> str:
+        """Return a public URL for an uploaded object.
+
+        When AWS_ENDPOINT_URL is set (local MinIO), returns an http:// URL pointing
+        to the MinIO endpoint. Otherwise returns the Cloudflare public URL.
+        """
+        if AWS_ENDPOINT_URL:
+            return f"{AWS_ENDPOINT_URL}/{self.bucket_name}/{object_key}"
+        return f"https://{self.cloudflare_bucket_name}/{object_key}"
 
     def download_file_to_bytes(self, object_key: str) -> bytes:
         """Download a file from S3 and return its content as bytes
@@ -77,7 +90,7 @@ class S3Service:
             Body=file_bytes,
             ContentType=content_type,
         )
-        file_url = f"https://{self.cloudflare_bucket_name}/{object_key}"
+        file_url = self._build_file_url(object_key)
         return object_key, file_url
 
     def upload_any_file(
@@ -111,7 +124,7 @@ class S3Service:
                 )
 
             # Generate the URL for the uploaded file
-            file_url = f"https://{self.cloudflare_bucket_name}/{object_key}"
+            file_url = self._build_file_url(object_key)
 
             return object_key, file_url
         except ClientError as e:

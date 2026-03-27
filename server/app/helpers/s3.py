@@ -23,6 +23,7 @@ AWS_SECRET_ACCESS_KEY = os.environ.get("AWS_SECRET_ACCESS_KEY")
 AWS_REGION = os.environ.get("AWS_REGION", "us-east-1")
 S3_BUCKET_NAME = os.environ.get("S3_BUCKET_NAME")
 CLOUDFLARE_BUCKET_NAME = os.environ.get("CLOUDFLARE_BUCKET_NAME")
+AWS_ENDPOINT_URL = os.environ.get("AWS_ENDPOINT_URL")
 
 UPLOAD_DIR = os.getenv("UPLOAD_DIR", "uploads")
 
@@ -32,14 +33,26 @@ class S3Service:
 
     def __init__(self):
         """Initialize S3 client"""
+        extra: dict = {"endpoint_url": AWS_ENDPOINT_URL} if AWS_ENDPOINT_URL else {}
         self.s3_client = boto3.client(
             "s3",  # type: ignore
             aws_access_key_id=AWS_ACCESS_KEY_ID,
             aws_secret_access_key=AWS_SECRET_ACCESS_KEY,
             region_name=AWS_REGION,
+            **extra,
         )
         self.bucket_name = S3_BUCKET_NAME
         self.cloudflare_bucket_name = CLOUDFLARE_BUCKET_NAME
+
+    def _build_file_url(self, object_key: str) -> str:
+        """Return a public URL for an uploaded object.
+
+        When AWS_ENDPOINT_URL is set (local MinIO), returns an http:// URL pointing
+        to the MinIO endpoint. Otherwise returns the Cloudflare public URL.
+        """
+        if AWS_ENDPOINT_URL:
+            return f"{AWS_ENDPOINT_URL}/{self.bucket_name}/{object_key}"
+        return f"https://{self.cloudflare_bucket_name}/{object_key}"
 
     def _validate_pdf_url(self, url: str) -> bool:
         """
@@ -89,7 +102,7 @@ class S3Service:
                 )
 
             # Generate the URL for the uploaded file
-            file_url = f"https://{self.cloudflare_bucket_name}/{object_key}"
+            file_url = self._build_file_url(object_key)
 
             return object_key, file_url
 
@@ -128,7 +141,7 @@ class S3Service:
             )
 
             # Generate the URL for the uploaded file
-            file_url = f"https://{self.cloudflare_bucket_name}/{object_key}"
+            file_url = self._build_file_url(object_key)
 
             return object_key, file_url
 
@@ -172,6 +185,10 @@ class S3Service:
                 Params={"Bucket": self.bucket_name, "Key": object_key},
                 ExpiresIn=expiration,
             )
+
+            # In MinIO mode the URL already points to the local endpoint — return as-is.
+            if AWS_ENDPOINT_URL:
+                return url
 
             # Replace the S3 URL with Cloudflare URL
             if url.startswith(f"https://{self.bucket_name}.s3.amazonaws.com/"):
@@ -518,7 +535,7 @@ class S3Service:
             )
 
             # Generate the URL for the duplicated file
-            file_url = f"https://{self.cloudflare_bucket_name}/{new_object_key}"
+            file_url = self._build_file_url(new_object_key)
 
             return new_object_key, file_url
 
@@ -539,10 +556,19 @@ class S3Service:
         """
         try:
             # Extract the object key from the URL
-            parsed_url = s3_url.split(f"https://{self.cloudflare_bucket_name}/")
-            if len(parsed_url) != 2:
-                raise ValueError("Invalid S3 URL format")
-            source_object_key = parsed_url[1]
+            if AWS_ENDPOINT_URL:
+                # MinIO: URL is {endpoint}/{bucket}/{key}
+                prefix = f"{AWS_ENDPOINT_URL}/{self.bucket_name}/"
+                if not s3_url.startswith(prefix):
+                    raise ValueError("Invalid MinIO URL format")
+                source_object_key = s3_url[len(prefix):]
+            else:
+                # Cloudflare R2: URL is https://{cloudflare_bucket}/{key}
+                prefix = f"https://{self.cloudflare_bucket_name}/"
+                parsed_url = s3_url.split(prefix)
+                if len(parsed_url) != 2:
+                    raise ValueError("Invalid S3 URL format")
+                source_object_key = parsed_url[1]
 
             return self.duplicate_file(source_object_key, new_filename)
 

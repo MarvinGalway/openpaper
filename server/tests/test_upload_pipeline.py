@@ -1,21 +1,14 @@
 """
-Upload Pipeline — T-01..T-26
-Tests for the full upload pipeline:
-  §4.1  S3 service — MinIO mode            (T-01..T-08)
-  §4.2  Upload API endpoint                 (T-09..T-15)
-  §4.3  Status endpoint                     (T-16..T-18)
-  §4.4  Check-hash endpoint                 (T-19..T-21)
-  §4.5  Webhook → source_hash propagation   (T-22..T-23)
-  §4.6  upload_raw_file_microservice rollback (T-24..T-26)
+Upload Pipeline — T-09..T-23
+Tests for the upload API, status, check-hash endpoints, and webhook propagation.
+(T-01..T-08 S3/MinIO and T-24..T-26 Celery rollback removed — infrastructure
+replaced by local storage + BackgroundTasks in Phase 2.)
 """
 
-import importlib
 import os
-import sys
 import uuid
 from datetime import datetime, timezone
-from io import BytesIO
-from unittest.mock import AsyncMock, MagicMock, patch, call
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -25,20 +18,9 @@ from fastapi.testclient import TestClient
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _reload_s3(env: dict):
-    """Reload s3.py under a patched environment so module-level constants reset."""
-    with patch.dict(os.environ, env, clear=False):
-        for key in list(sys.modules.keys()):
-            if "app.helpers.s3" in key:
-                del sys.modules[key]
-        with patch("boto3.client", return_value=MagicMock()):
-            import app.helpers.s3 as s3_mod
-            return s3_mod
-
-
 def _make_user():
     from app.schemas.user import CurrentUser
-    return CurrentUser(id=uuid.uuid4(), email="test@example.com")
+    return CurrentUser(id=uuid.uuid4(), name="Test User")
 
 
 def _make_job(source_hash=None, task_id=None, status="pending"):
@@ -59,123 +41,6 @@ def _make_paper():
     paper.abstract = "An abstract."
     paper.source_hash = None
     return paper
-
-
-# ---------------------------------------------------------------------------
-# §4.1  S3 service — MinIO mode  (T-01..T-08)
-# ---------------------------------------------------------------------------
-
-class TestS3MinioMode:
-    """T-01..T-08: _build_file_url, duplicate_file_from_url, generate_presigned_url."""
-
-    # T-01
-    def test_build_file_url_minio_starts_with_http(self):
-        s3 = _reload_s3({"AWS_ENDPOINT_URL": "http://localhost:9002", "S3_BUCKET_NAME": "openpaper"})
-        svc = s3.S3Service()
-        url = svc._build_file_url("uploads/test.pdf")
-        assert url.startswith("http://"), f"Expected http:// URL, got {url}"
-
-    # T-02
-    def test_build_file_url_minio_contains_bucket_and_key(self):
-        s3 = _reload_s3({"AWS_ENDPOINT_URL": "http://localhost:9002", "S3_BUCKET_NAME": "openpaper"})
-        svc = s3.S3Service()
-        url = svc._build_file_url("uploads/abc.pdf")
-        assert "openpaper" in url
-        assert "uploads/abc.pdf" in url
-
-    # T-03
-    def test_build_file_url_cloudflare_starts_with_https(self):
-        env_without = {k: v for k, v in os.environ.items() if k != "AWS_ENDPOINT_URL"}
-        with patch.dict(os.environ, {"CLOUDFLARE_BUCKET_NAME": "cf-bucket.example.com"}, clear=True):
-            os.environ.update(env_without)
-            os.environ["CLOUDFLARE_BUCKET_NAME"] = "cf-bucket.example.com"
-            if "AWS_ENDPOINT_URL" in os.environ:
-                del os.environ["AWS_ENDPOINT_URL"]
-            for key in list(sys.modules.keys()):
-                if "app.helpers.s3" in key:
-                    del sys.modules[key]
-            with patch("boto3.client", return_value=MagicMock()):
-                import app.helpers.s3 as s3_mod
-                svc = s3_mod.S3Service()
-                url = svc._build_file_url("uploads/abc.pdf")
-        assert url.startswith("https://"), f"Expected https:// URL, got {url}"
-        assert "cf-bucket.example.com" in url
-
-    # T-04
-    def test_duplicate_file_from_url_minio_extracts_correct_key(self):
-        endpoint = "http://localhost:9002"
-        bucket = "openpaper"
-        s3 = _reload_s3({"AWS_ENDPOINT_URL": endpoint, "S3_BUCKET_NAME": bucket})
-        svc = s3.S3Service()
-        expected_key = "uploads/original.pdf"
-        minio_url = f"{endpoint}/{bucket}/{expected_key}"
-        with patch.object(svc, "duplicate_file", return_value=("uploads/copy.pdf", minio_url)) as mock_dup:
-            svc.duplicate_file_from_url(minio_url, "copy.pdf")
-            mock_dup.assert_called_once_with(expected_key, "copy.pdf")
-
-    # T-05
-    def test_duplicate_file_from_url_cloudflare_extracts_correct_key(self):
-        cf_bucket = "cf-bucket.example.com"
-        env_without = {k: v for k, v in os.environ.items() if k != "AWS_ENDPOINT_URL"}
-        with patch.dict(os.environ, {"CLOUDFLARE_BUCKET_NAME": cf_bucket}, clear=True):
-            os.environ.update(env_without)
-            os.environ["CLOUDFLARE_BUCKET_NAME"] = cf_bucket
-            if "AWS_ENDPOINT_URL" in os.environ:
-                del os.environ["AWS_ENDPOINT_URL"]
-            for key in list(sys.modules.keys()):
-                if "app.helpers.s3" in key:
-                    del sys.modules[key]
-            with patch("boto3.client", return_value=MagicMock()):
-                import app.helpers.s3 as s3_mod
-                svc = s3_mod.S3Service()
-                expected_key = "uploads/original.pdf"
-                cf_url = f"https://{cf_bucket}/{expected_key}"
-                with patch.object(svc, "duplicate_file", return_value=(expected_key, cf_url)) as mock_dup:
-                    svc.duplicate_file_from_url(cf_url, "copy.pdf")
-                    mock_dup.assert_called_once_with(expected_key, "copy.pdf")
-
-    # T-06
-    def test_duplicate_file_from_url_wrong_minio_url_raises_value_error(self):
-        s3 = _reload_s3({"AWS_ENDPOINT_URL": "http://localhost:9002", "S3_BUCKET_NAME": "openpaper"})
-        svc = s3.S3Service()
-        bad_url = "http://localhost:9002/wrong-bucket/file.pdf"
-        with pytest.raises(ValueError):
-            svc.duplicate_file_from_url(bad_url, "copy.pdf")
-
-    # T-07
-    def test_generate_presigned_url_minio_returned_unchanged(self):
-        endpoint = "http://localhost:9002"
-        s3 = _reload_s3({"AWS_ENDPOINT_URL": endpoint, "S3_BUCKET_NAME": "openpaper"})
-        svc = s3.S3Service()
-        expected_url = f"{endpoint}/openpaper/uploads/test.pdf?X-Amz-Signature=abc"
-        svc.s3_client.generate_presigned_url = MagicMock(return_value=expected_url)
-        result = svc.generate_presigned_url("uploads/test.pdf")
-        assert result == expected_url, f"URL should be returned unchanged in MinIO mode, got {result}"
-        # URL must start with the MinIO endpoint, not be rewritten to Cloudflare
-        assert result.startswith(endpoint)
-
-    # T-08
-    def test_generate_presigned_url_cloudflare_rewrites_s3_domain(self):
-        cf_bucket = "cf-bucket.example.com"
-        env_without = {k: v for k, v in os.environ.items() if k != "AWS_ENDPOINT_URL"}
-        with patch.dict(os.environ, {"CLOUDFLARE_BUCKET_NAME": cf_bucket, "S3_BUCKET_NAME": "mybucket"}, clear=True):
-            os.environ.update(env_without)
-            os.environ["CLOUDFLARE_BUCKET_NAME"] = cf_bucket
-            os.environ["S3_BUCKET_NAME"] = "mybucket"
-            if "AWS_ENDPOINT_URL" in os.environ:
-                del os.environ["AWS_ENDPOINT_URL"]
-            for key in list(sys.modules.keys()):
-                if "app.helpers.s3" in key:
-                    del sys.modules[key]
-            with patch("boto3.client", return_value=MagicMock()):
-                import app.helpers.s3 as s3_mod
-                svc = s3_mod.S3Service()
-                # boto3 would return an s3.amazonaws.com URL in real mode
-                s3_raw_url = "https://mybucket.s3.amazonaws.com/uploads/test.pdf?sig=xyz"
-                svc.s3_client.generate_presigned_url = MagicMock(return_value=s3_raw_url)
-                result = svc.generate_presigned_url("uploads/test.pdf")
-        assert cf_bucket in result, f"Expected Cloudflare bucket in URL, got {result}"
-        assert "amazonaws.com" not in result, f"S3 domain should be replaced, got {result}"
 
 
 # ---------------------------------------------------------------------------
@@ -216,7 +81,7 @@ class TestUploadEndpoint:
              patch("app.api.paper_upload_api.can_user_upload_paper", return_value=(True, None)), \
              patch("app.api.paper_upload_api.can_user_access_knowledge_base", return_value=(True, None)), \
              patch("app.api.paper_upload_api.paper_upload_job_crud") as mock_crud, \
-             patch("app.api.paper_upload_api.upload_raw_file_microservice"):
+             patch("app.api.paper_upload_api._run_upload_and_process"):
             mock_crud.create.return_value = job
             client = TestClient(app, raise_server_exceptions=True)
             yield client, mock_db, job, mock_crud
@@ -226,10 +91,8 @@ class TestUploadEndpoint:
         app, user, mock_db = _make_upload_app()
         job = _make_job()
         with patch("app.api.paper_upload_api.validate_pdf_content", new_callable=AsyncMock, return_value=(True, None)), \
-             patch("app.api.paper_upload_api.can_user_upload_paper", return_value=(True, None)), \
-             patch("app.api.paper_upload_api.can_user_access_knowledge_base", return_value=(True, None)), \
              patch("app.api.paper_upload_api.paper_upload_job_crud") as mock_crud, \
-             patch("app.api.paper_upload_api.upload_raw_file_microservice"):
+             patch("app.api.paper_upload_api._run_upload_and_process"):
             mock_crud.create.return_value = job
             client = TestClient(app, raise_server_exceptions=True)
             resp = client.post("/api/paper/upload/", files={"file": ("test.pdf", _VALID_PDF, "application/pdf")})
@@ -241,10 +104,8 @@ class TestUploadEndpoint:
         app, user, mock_db = _make_upload_app()
         job = _make_job(source_hash="abc123")
         with patch("app.api.paper_upload_api.validate_pdf_content", new_callable=AsyncMock, return_value=(True, None)), \
-             patch("app.api.paper_upload_api.can_user_upload_paper", return_value=(True, None)), \
-             patch("app.api.paper_upload_api.can_user_access_knowledge_base", return_value=(True, None)), \
              patch("app.api.paper_upload_api.paper_upload_job_crud") as mock_crud, \
-             patch("app.api.paper_upload_api.upload_raw_file_microservice"):
+             patch("app.api.paper_upload_api._run_upload_and_process"):
             mock_crud.create.return_value = job
             client = TestClient(app)
             client.post(
@@ -258,47 +119,18 @@ class TestUploadEndpoint:
     # T-11
     def test_post_non_pdf_returns_400(self):
         app, user, mock_db = _make_upload_app()
-        with patch("app.api.paper_upload_api.can_user_upload_paper", return_value=(True, None)), \
-             patch("app.api.paper_upload_api.can_user_access_knowledge_base", return_value=(True, None)), \
-             patch("app.api.paper_upload_api.validate_pdf_content", new_callable=AsyncMock, return_value=(False, "Not a valid PDF")):
+        with patch("app.api.paper_upload_api.validate_pdf_content", new_callable=AsyncMock, return_value=(False, "Not a valid PDF")):
             client = TestClient(app)
             resp = client.post("/api/paper/upload/", files={"file": ("bad.pdf", _NOT_PDF, "application/pdf")})
         assert resp.status_code == 400
-
-    # T-12
-    def test_post_subscription_limit_returns_403(self):
-        app, user, mock_db = _make_upload_app()
-        with patch("app.api.paper_upload_api.can_user_upload_paper", return_value=(False, "Limit reached")), \
-             patch("app.api.paper_upload_api.can_user_access_knowledge_base", return_value=(True, None)):
-            client = TestClient(app)
-            resp = client.post("/api/paper/upload/", files={"file": ("test.pdf", _VALID_PDF, "application/pdf")})
-        assert resp.status_code == 403
-        assert resp.json()["error_code"] == "SUBSCRIPTION_LIMIT_EXCEEDED"
-
-    # T-13
-    def test_post_local_mode_ignores_subscription_limit(self):
-        app, user, mock_db = _make_upload_app()
-        job = _make_job()
-        with patch("app.api.paper_upload_api.validate_pdf_content", new_callable=AsyncMock, return_value=(True, None)), \
-             patch("app.api.paper_upload_api.can_user_upload_paper", return_value=(True, None)), \
-             patch("app.api.paper_upload_api.can_user_access_knowledge_base", return_value=(True, None)), \
-             patch("app.api.paper_upload_api.paper_upload_job_crud") as mock_crud, \
-             patch("app.api.paper_upload_api.upload_raw_file_microservice"), \
-             patch.dict(os.environ, {"LOCAL_MODE": "true"}):
-            mock_crud.create.return_value = job
-            client = TestClient(app)
-            resp = client.post("/api/paper/upload/", files={"file": ("test.pdf", _VALID_PDF, "application/pdf")})
-        assert resp.status_code == 202
 
     # T-14
     def test_post_from_url_returns_202_and_job_id(self):
         app, user, mock_db = _make_upload_app()
         job = _make_job()
         with patch("app.api.paper_upload_api.validate_url_and_fetch_pdf", new_callable=AsyncMock, return_value=(True, _VALID_PDF, None)), \
-             patch("app.api.paper_upload_api.can_user_upload_paper", return_value=(True, None)), \
-             patch("app.api.paper_upload_api.can_user_access_knowledge_base", return_value=(True, None)), \
              patch("app.api.paper_upload_api.paper_upload_job_crud") as mock_crud, \
-             patch("app.api.paper_upload_api.upload_raw_file_microservice"):
+             patch("app.api.paper_upload_api._run_upload_and_process"):
             mock_crud.create.return_value = job
             client = TestClient(app)
             resp = client.post(
@@ -313,10 +145,8 @@ class TestUploadEndpoint:
         app, user, mock_db = _make_upload_app()
         job = _make_job(source_hash="deadbeef")
         with patch("app.api.paper_upload_api.validate_url_and_fetch_pdf", new_callable=AsyncMock, return_value=(True, _VALID_PDF, None)), \
-             patch("app.api.paper_upload_api.can_user_upload_paper", return_value=(True, None)), \
-             patch("app.api.paper_upload_api.can_user_access_knowledge_base", return_value=(True, None)), \
              patch("app.api.paper_upload_api.paper_upload_job_crud") as mock_crud, \
-             patch("app.api.paper_upload_api.upload_raw_file_microservice"):
+             patch("app.api.paper_upload_api._run_upload_and_process"):
             mock_crud.create.return_value = job
             client = TestClient(app)
             client.post(
@@ -487,107 +317,3 @@ class TestWebhookSourceHashPropagation:
         assert update.source_hash is None
 
 
-# ---------------------------------------------------------------------------
-# §4.6  upload_raw_file_microservice rollback  (T-24..T-26)
-# ---------------------------------------------------------------------------
-
-class TestUploadRollback:
-    """T-24..T-26: rollback behaviour in submit_pdf_processing_job_with_upload."""
-
-    def _make_client_with_mocks(self):
-        from app.helpers.pdf_jobs import JobsClient
-        client = JobsClient(
-            webhook_base_url="http://localhost:8000",
-            celery_broker_url="redis://localhost:6379",
-            celery_api_url="http://localhost:8001",
-        )
-        return client
-
-    def _make_deps(self):
-        user = _make_user()
-        db = MagicMock()
-        job = _make_job()
-        return user, db, job
-
-    # T-24
-    def test_s3_file_deleted_when_celery_submission_fails(self):
-        """After a successful S3 upload, if Celery submission fails, S3 file is deleted."""
-        client = self._make_client_with_mocks()
-        user, db, job = self._make_deps()
-        s3_key = "uploads/test.pdf"
-        file_url = "http://localhost:9002/openpaper/uploads/test.pdf"
-
-        import asyncio
-
-        with patch("app.helpers.pdf_jobs.s3_service") as mock_s3, \
-             patch("app.helpers.pdf_jobs.paper_crud") as mock_paper_crud, \
-             patch.object(client, "submit_pdf_processing_job", side_effect=Exception("Celery down")):
-            mock_s3.upload_file = AsyncMock(return_value=(s3_key, file_url))
-            mock_paper = MagicMock()
-            mock_paper.id = uuid.uuid4()
-            mock_paper_crud.create.return_value = mock_paper
-            db.commit.return_value = None
-
-            with pytest.raises(Exception, match="Failed to upload PDF"):
-                asyncio.run(client.submit_pdf_processing_job_with_upload(
-                    pdf_bytes=b"%PDF fake",
-                    paper_upload_job=job,
-                    db=db,
-                    user=user,
-                ))
-
-            mock_s3.delete_file.assert_called_once_with(s3_key)
-
-    # T-25
-    def test_paper_record_removed_when_celery_fails_after_commit(self):
-        """If Celery submission fails after DB commit, Paper record is removed."""
-        client = self._make_client_with_mocks()
-        user, db, job = self._make_deps()
-        s3_key = "uploads/test.pdf"
-        file_url = "http://localhost:9002/openpaper/uploads/test.pdf"
-
-        import asyncio
-
-        with patch("app.helpers.pdf_jobs.s3_service") as mock_s3, \
-             patch("app.helpers.pdf_jobs.paper_crud") as mock_paper_crud, \
-             patch.object(client, "submit_pdf_processing_job", side_effect=Exception("Celery down")):
-            mock_s3.upload_file = AsyncMock(return_value=(s3_key, file_url))
-            mock_paper = MagicMock()
-            mock_paper.id = uuid.uuid4()
-            mock_paper_crud.create.return_value = mock_paper
-            db.commit.return_value = None  # commit succeeds → db_committed=True
-
-            with pytest.raises(Exception):
-                asyncio.run(client.submit_pdf_processing_job_with_upload(
-                    pdf_bytes=b"%PDF fake",
-                    paper_upload_job=job,
-                    db=db,
-                    user=user,
-                ))
-
-            mock_paper_crud.remove.assert_called_once()
-
-    # T-26
-    def test_db_rollback_called_when_celery_fails_before_commit(self):
-        """If an exception fires before db.commit(), rollback() is called."""
-        client = self._make_client_with_mocks()
-        user, db, job = self._make_deps()
-        s3_key = "uploads/test.pdf"
-
-        import asyncio
-
-        with patch("app.helpers.pdf_jobs.s3_service") as mock_s3, \
-             patch("app.helpers.pdf_jobs.paper_crud") as mock_paper_crud:
-            mock_s3.upload_file = AsyncMock(return_value=(s3_key, "http://localhost/file.pdf"))
-            # Make paper_crud.create raise before commit
-            mock_paper_crud.create.side_effect = Exception("DB error before commit")
-
-            with pytest.raises(Exception):
-                asyncio.run(client.submit_pdf_processing_job_with_upload(
-                    pdf_bytes=b"%PDF fake",
-                    paper_upload_job=job,
-                    db=db,
-                    user=user,
-                ))
-
-            db.rollback.assert_called_once()

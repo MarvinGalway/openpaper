@@ -15,7 +15,6 @@ import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { Progress } from "@/components/ui/progress";
 import LoadingIndicator from "@/components/utils/Loading";
-import { ProjectInvitations } from "@/components/ProjectInvitations";
 
 type ProjectFilter = "hasAudio" | "hasChats" | "hasDataTables" | "shared";
 
@@ -241,8 +240,7 @@ function ProjectsPage() {
 			<div className="flex justify-between items-center mb-4">
 				<h1 className="text-2xl font-bold">Projects</h1>
 				<div className="flex gap-2">
-					<ProjectInvitations onInvitationAccepted={getProjects} defaultOpen={openInvites} />
-					{projects.length > 0 && (
+						{projects.length > 0 && (
 						atProjectLimit ? (
 							<Button className="bg-blue-500 dark:text-card-foreground hover:bg-blue-600 dark:hover:bg-blue-400" disabled>
 								<PlusCircle className="mr-2" />

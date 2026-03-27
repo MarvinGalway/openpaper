@@ -1,97 +1,57 @@
 "use client"
 
-import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useEffect, useState } from "react";
-import { fetchFromApi } from "@/lib/api";
+import { useState } from "react";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
-import { useRouter } from "next/navigation";
 
 export default function SettingsPage() {
-	const { user, loading } = useAuth();
-	const router = useRouter();
-	const [name, setName] = useState("");
+	const [apiKey, setApiKey] = useState("");
 	const [isSaving, setIsSaving] = useState(false);
-
-	useEffect(() => {
-		if (!loading && !user) {
-			router.push("/login?returnTo=/settings");
-		}
-	}, [user, loading, router]);
-
-	useEffect(() => {
-		if (user?.name) {
-			setName(user.name);
-		}
-	}, [user?.name]);
 
 	const handleSave = async (e: React.FormEvent) => {
 		e.preventDefault();
-		const trimmed = name.trim();
-		if (!trimmed) {
-			toast.error("Name cannot be empty.");
-			return;
-		}
-
 		setIsSaving(true);
 		try {
-			const data = await fetchFromApi("/api/auth/profile", {
-				method: "PATCH",
-				body: JSON.stringify({ name: trimmed }),
+			const res = await fetch("/api/settings/llm", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ api_key: apiKey }),
 			});
-			if (data.success) {
-				toast.success("Profile updated.");
-				// Re-fetch auth state to update sidebar etc.
-				window.location.reload();
+			if (res.ok) {
+				toast.success("Settings saved.");
 			} else {
-				toast.error(data.message || "Failed to update profile.");
+				toast.error("Failed to save settings.");
 			}
-		} catch (error) {
-			toast.error(error instanceof Error ? error.message : "Failed to update profile.");
+		} catch {
+			toast.error("Failed to save settings.");
 		} finally {
 			setIsSaving(false);
 		}
 	};
 
-	if (loading || !user) {
-		return (
-			<div className="flex items-center justify-center h-full">
-				<Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-			</div>
-		);
-	}
-
 	return (
 		<div className="max-w-2xl p-6 space-y-6">
 			<h1 className="text-2xl font-bold">Settings</h1>
 			<div className="space-y-1">
-				<h2 className="text-lg font-medium">Profile</h2>
-				<p className="text-sm text-muted-foreground">Manage your account details.</p>
+				<h2 className="text-lg font-medium">LLM Configuration</h2>
+				<p className="text-sm text-muted-foreground">Configure your AI provider API key. Stored locally in ~/.openpaper/config.json.</p>
 			</div>
 			<form onSubmit={handleSave} className="space-y-4">
 				<div className="space-y-2">
-					<Label htmlFor="name">Name</Label>
+					<Label htmlFor="apiKey">API Key</Label>
 					<Input
-						id="name"
-						value={name}
-						onChange={(e) => setName(e.target.value)}
-						placeholder="Your name"
+						id="apiKey"
+						type="password"
+						value={apiKey}
+						onChange={(e) => setApiKey(e.target.value)}
+						placeholder="sk-..."
 						disabled={isSaving}
 					/>
 				</div>
-				<div className="space-y-2">
-					<Label htmlFor="email">Email</Label>
-					<Input
-						id="email"
-						value={user.email}
-						disabled
-						className="bg-muted"
-					/>
-				</div>
-				<Button type="submit" disabled={isSaving || !name.trim()}>
+				<Button type="submit" disabled={isSaving || !apiKey.trim()}>
 					{isSaving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
 					Save
 				</Button>

@@ -65,7 +65,6 @@ import { useProject, useProjectPapers, useProjectConversations } from "@/hooks/u
 import { toast } from "sonner";
 import ConversationCard from "@/components/ConversationCard";
 import Artifacts from "@/components/Artifacts";
-import { ProjectCollaborators } from "@/components/ProjectCollaborators";
 import ProjectPageSkeleton from "@/components/ProjectPageSkeleton";
 import { ConversationListSkeleton } from "@/components/ConversationListSkeleton";
 import { PaperListSkeleton } from "@/components/PaperListSkeleton";
@@ -542,11 +541,7 @@ export default function ProjectPage() {
 							</button>
 						) : null}
 					</div>
-					<ProjectCollaborators
-						projectId={projectId}
-						setHasCollaborators={setHasCollaborators}
-						currentUserIsAdmin={project.role === "admin"} />
-				</div>
+					</div>
 			</div>
 
 

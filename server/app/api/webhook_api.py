@@ -1,5 +1,6 @@
 """
 Webhook handlers for PDF processing service integration.
+Also exposes process_paper_result() for direct use by background tasks.
 """
 
 import logging
@@ -22,12 +23,11 @@ from app.database.crud.projects.project_paper_crud import project_paper_crud
 from app.database.database import get_db
 from app.database.models import ConversableType, Conversation, JobStatus
 from app.database.telemetry import track_event
-from app.helpers.email import send_data_table_complete_email
 from app.helpers.paper_search import get_doi
 from app.helpers.s3 import s3_service
 from app.llm.citation_handler import CitationHandler
 from app.llm.operations import operations
-from app.schemas.responses import DataTableResult, PaperMetadataExtraction
+from app.schemas.responses import DataTableResult, PDFProcessingResult, PaperMetadataExtraction
 from app.schemas.user import CurrentUser
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -43,24 +43,13 @@ def handle_failed_upload(
 ) -> None:
     """
     Handle cleanup for a failed paper upload job.
-
-    Removes the paper record and any associated ProjectPaper relationships
-    that were created during the upload process.
-
-    Args:
-        db: Database session
-        job_id: The upload job ID
-        job_user: The user who owns the job
-        reason: Description of why the upload failed
     """
     logger.error(f"PDF processing failed for job {job_id}: {reason}")
 
-    # Clean up the paper record that was created during upload
     existing_paper = paper_crud.get_by_upload_job_id(
         db=db, upload_job_id=job_id, user=job_user
     )
     if existing_paper:
-        # First remove any ProjectPaper associations (RESTRICT constraint)
         projects = project_paper_crud.get_projects_by_paper_id(
             db=db, paper_id=uuid.UUID(str(existing_paper.id)), user=job_user
         )
@@ -71,9 +60,6 @@ def handle_failed_upload(
                 project_id=uuid.UUID(str(project.id)),
                 user=job_user,
             )
-            logger.info(
-                f"Removed ProjectPaper association for paper {existing_paper.id} and project {project.id}"
-            )
 
         logger.info(f"Removing failed paper {existing_paper.id} for job {job_id}")
         paper_crud.remove(db=db, id=str(existing_paper.id), user=job_user)
@@ -82,10 +68,6 @@ def handle_failed_upload(
 
 
 class PDFImage(BaseModel):
-    """
-    Schema for an image extracted from a PDF.
-    """
-
     page_number: int
     image_index: int
     s3_object_key: str
@@ -98,113 +80,59 @@ class PDFImage(BaseModel):
     caption: Optional[str] = None
 
 
-class PDFProcessingResult(BaseModel):
-    """Result of PDF processing"""
-
-    success: bool
-    job_id: str
-    raw_content: Optional[str] = None
-    page_offset_map: Optional[dict[int, list[int]]] = None
-    metadata: Optional[PaperMetadataExtraction] = None
-    s3_object_key: Optional[str] = None
-    file_url: Optional[str] = None
-    preview_url: Optional[str] = None
-    preview_object_key: Optional[str] = None
-    error: Optional[str] = None
-    duration: Optional[float] = None
-
-
 class PdfProcessingWebhookData(BaseModel):
-    """Schema for webhook data from PDF processing service"""
+    """Schema for webhook data from PDF processing service (kept for API compat)"""
 
     task_id: str
     status: str
     result: PDFProcessingResult
 
 
-@webhook_router.post("/paper-processing/{job_id}")
-async def handle_paper_processing_webhook(
-    job_id: str, webhook_data: PdfProcessingWebhookData, db: Session = Depends(get_db)
-):
-    """Handle webhook from paper processing jobs service."""
+def process_paper_result(
+    db: Session,
+    job_id: str,
+    result: PDFProcessingResult,
+) -> None:
+    """
+    Core logic for handling a completed (or failed) PDF processing result.
 
-    # Get the job from your database (without user filtering since this is a webhook)
-    job = paper_upload_job_crud.get_by(db=db, task_id=webhook_data.task_id, id=job_id)
+    Called by:
+    - handle_paper_processing_webhook() for HTTP webhook path
+    - process_pdf_background() for direct in-process path
+    """
+    job = paper_upload_job_crud.get_by(db=db, id=job_id)
     if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-
-    job_id = str(job.id)
+        logger.error(f"Job {job_id} not found in process_paper_result")
+        return
 
     if job.status == JobStatus.COMPLETED:
-        logger.warning(f"Received webhook for already completed job {job_id}, ignoring")
-        return {"status": "webhook ignored - job already completed"}
+        logger.warning(f"Job {job_id} already completed, ignoring duplicate result")
+        return
 
-    # Get the user object from the relationship
     user = job.user
     if not user:
         logger.error(f"No user found for job {job_id}")
-        raise HTTPException(status_code=500, detail="User not found for job")
+        return
 
-    job_user: CurrentUser = CurrentUser(
-        id=user.id,
-        email=user.email,
-        name=user.name,
-        is_admin=user.is_admin,
-    )
-    status = webhook_data.status
-    result = webhook_data.result
+    job_user = CurrentUser(id=user.id, name=user.name)
 
     try:
-        if status == "completed" and result.success:
-            # Processing was successful
+        if result.success:
             metadata = result.metadata
             file_url = result.file_url
             preview_url = result.preview_url
 
             if not file_url:
-                logger.error(f"No file_url in webhook result for job {job_id}")
-                handle_failed_upload(
-                    db=db, job_id=job_id, job_user=job_user, reason="Missing file_url"
-                )
-                return {"status": "webhook processed - failed due to missing file_url"}
-
-            if not metadata:
-                logger.error(f"No metadata in webhook result for job {job_id}")
-                handle_failed_upload(
-                    db=db, job_id=job_id, job_user=job_user, reason="Missing metadata"
-                )
-                return {"status": "webhook processed - failed due to missing metadata"}
-
-            if not result.raw_content:
-                logger.error(f"No raw_content in webhook result for job {job_id}")
-                handle_failed_upload(
-                    db=db,
-                    job_id=job_id,
-                    job_user=job_user,
-                    reason="Missing raw_content",
-                )
-                return {
-                    "status": "webhook processed - failed due to missing raw_content"
-                }
+                handle_failed_upload(db=db, job_id=job_id, job_user=job_user, reason="Missing file_url")
+                return
 
             if not metadata or not metadata.title:
-                logger.error(f"No metadata in webhook result for job {job_id}")
-                handle_failed_upload(
-                    db=db, job_id=job_id, job_user=job_user, reason="Missing metadata"
-                )
-                return {"status": "webhook processed - failed due to missing metadata"}
+                handle_failed_upload(db=db, job_id=job_id, job_user=job_user, reason="Missing metadata")
+                return
 
             if not result.raw_content:
-                logger.error(f"No raw_content in webhook result for job {job_id}")
-                handle_failed_upload(
-                    db=db,
-                    job_id=job_id,
-                    job_user=job_user,
-                    reason="Missing raw_content",
-                )
-                return {
-                    "status": "webhook processed - failed due to missing raw_content"
-                }
+                handle_failed_upload(db=db, job_id=job_id, job_user=job_user, reason="Missing raw_content")
+                return
 
             size_in_kb = (
                 s3_service.get_file_size_in_kb(result.s3_object_key)
@@ -218,7 +146,6 @@ async def handle_paper_processing_webhook(
                 db=db, upload_job_id=job_id, user=job_user
             )
 
-            # Create paper record
             paper = paper_crud.update(
                 db=db,
                 obj_in=PaperUpdate(
@@ -241,7 +168,6 @@ async def handle_paper_processing_webhook(
                 user=job_user,
             )
 
-            # Index passages for full-text search
             if result.raw_content and paper:
                 try:
                     paper_crud.index_paper_passages(
@@ -250,12 +176,8 @@ async def handle_paper_processing_webhook(
                         raw_content=result.raw_content,
                     )
                 except Exception as e:
-                    logger.error(
-                        f"Error indexing passages for job {job_id}: {str(e)}",
-                        exc_info=True,
-                    )
+                    logger.error(f"Error indexing passages for job {job_id}: {e}", exc_info=True)
 
-            # Create highlights/annotations if any
             if metadata.highlights and paper:
                 try:
                     paper_crud.create_ai_annotations(
@@ -265,11 +187,7 @@ async def handle_paper_processing_webhook(
                         current_user=job_user,
                     )
                 except Exception as e:
-                    logger.error(
-                        f"Error creating annotations for job {job_id}: {str(e)}",
-                        exc_info=True,
-                    )
-                    # Don't fail the whole process for annotation errors
+                    logger.error(f"Error creating annotations for job {job_id}: {e}", exc_info=True)
 
             if metadata.summary and paper:
                 try:
@@ -277,20 +195,15 @@ async def handle_paper_processing_webhook(
                         conversable_type=ConversableType.PAPER,
                         conversable_id=uuid.UUID(str(paper.id)),
                     )
-
                     conversation: Conversation | None = conversation_crud.create(
                         db, obj_in=conversation_data, user=job_user
                     )
-
                     if conversation:
-                        # Add the summary as the first message in the conversation, from the AI
-
                         citations_dict = (
                             CitationHandler.convert_response_citation_to_paper_citation(
                                 metadata.summary_citations
                             )
                         )
-
                         message_crud.create(
                             db,
                             obj_in=MessageCreate(
@@ -302,15 +215,9 @@ async def handle_paper_processing_webhook(
                             user=job_user,
                         )
                 except Exception as e:
-                    logger.error(
-                        f"Error creating conversation/message for job {job_id}: {str(e)}",
-                        exc_info=True,
-                    )
-                    # Don't fail the whole process for conversation/message errors
+                    logger.error(f"Error creating conversation for job {job_id}: {e}", exc_info=True)
 
-            # Post-processing: attempt to get DOI
             doi = get_doi(metadata.title, metadata.authors)
-
             if doi and paper:
                 paper_crud.update(
                     db=db,
@@ -319,7 +226,6 @@ async def handle_paper_processing_webhook(
                     user=job_user,
                 )
 
-            # Track metadata extraction event
             track_event(
                 "extracted_metadata",
                 properties={
@@ -333,52 +239,36 @@ async def handle_paper_processing_webhook(
                 user_id=str(user.id),
             )
 
-            start_time = job.created_at
-            end_time = datetime.now(timezone.utc)
-
-            track_event(
-                "paper_upload",
-                properties={
-                    "has_metadata": bool(metadata),
-                    "duration": (end_time - start_time).total_seconds(),
-                    "worker_duration": result.duration,
-                },
-                user_id=str(user.id),
-            )
-
-            # Mark job as completed
             paper_upload_job_crud.mark_as_completed(db=db, job_id=job_id, user=job_user)
 
         else:
-            # Processing failed
             error_message = result.error if result.error else "Unknown error"
-            handle_failed_upload(
-                db=db, job_id=job_id, job_user=job_user, reason=error_message
-            )
+            handle_failed_upload(db=db, job_id=job_id, job_user=job_user, reason=error_message)
 
     except Exception as e:
-        logger.error(
-            f"Error processing webhook for job {job_id}: {str(e)}", exc_info=True
-        )
-
-        # Clean up the paper record on exception as well
+        logger.error(f"Error processing result for job {job_id}: {e}", exc_info=True)
         try:
             handle_failed_upload(db=db, job_id=job_id, job_user=job_user, reason=str(e))
         except Exception as cleanup_error:
-            logger.error(
-                f"Failed to cleanup paper for job {job_id}: {str(cleanup_error)}"
-            )
-            # Still mark job as failed even if cleanup fails
+            logger.error(f"Cleanup also failed for job {job_id}: {cleanup_error}")
             paper_upload_job_crud.mark_as_failed(db=db, job_id=job_id, user=job_user)
 
-        raise HTTPException(status_code=500, detail="Error processing webhook")
 
+@webhook_router.post("/paper-processing/{job_id}")
+async def handle_paper_processing_webhook(
+    job_id: str, webhook_data: PdfProcessingWebhookData, db: Session = Depends(get_db)
+):
+    """Handle webhook from paper processing jobs service (kept for backward compat)."""
+
+    job = paper_upload_job_crud.get_by(db=db, task_id=webhook_data.task_id, id=job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    process_paper_result(db, str(job.id), webhook_data.result)
     return {"status": "webhook processed"}
 
 
 class DataTableProcessingResultWebhookData(BaseModel):
-    """Schema for webhook data from data table processing service."""
-
     task_id: str
     status: str
     result: DataTableResult
@@ -404,22 +294,17 @@ async def handle_data_table_processing_webhook(
 
     try:
         if status == "completed" and result.success:
-            # Processing was successful
             logger.info(
                 f"Data table processing completed for job {job_id}, "
                 f"extracted {len(result.rows)} rows with columns: {result.columns}"
             )
 
-            # Update job status to completed
             data_table_job_crud.update_status(
                 db=db,
                 job_id=uuid.UUID(job_id),
                 status=JobStatus.COMPLETED,
             )
 
-            # Post-Processing
-            # Augment the DataCellValue citations with the paper_id
-            # The job only returns citation info without paper_id, but we can fill it in here
             for col in result.columns:
                 for row in result.rows:
                     cell_value = row.values.get(col)
@@ -443,7 +328,6 @@ async def handle_data_table_processing_webhook(
                 or f'Data Table ({", ".join(result.columns)})'
             )
 
-            # Create the data table result
             table_result = data_table_result_crud.create(
                 db=db,
                 obj_in=DataTableResultCreate(
@@ -456,8 +340,6 @@ async def handle_data_table_processing_webhook(
             )
 
             if table_result:
-                # Create all rows using create_many
-                # Convert DataTableCellValue objects to dicts for JSON serialization
                 row_creates = [
                     DataTableRowCreate(
                         data_table_id=uuid.UUID(str(table_result.id)),
@@ -470,39 +352,10 @@ async def handle_data_table_processing_webhook(
                 ]
                 if row_creates:
                     data_table_row_crud.create_many(db=db, rows=row_creates)
-                    logger.info(
-                        f"Created {len(row_creates)} rows for data table result {table_result.id}"
-                    )
-
-                # Send email notification to user
-                job = data_table_job_crud.get_by_task_id(db=db, task_id=task_id)
-                if job and job.user and job.project:
-                    try:
-                        send_data_table_complete_email(
-                            to_email=job.user.email,
-                            table_title=title,
-                            columns=result.columns,
-                            row_count=len(result.rows),
-                            project_name=job.project.title,
-                            project_id=str(job.project.id),
-                            result_id=str(table_result.id),
-                        )
-                    except Exception as email_error:
-                        logger.error(
-                            f"Failed to send data table complete email for job {job_id}: {email_error}",
-                            exc_info=True,
-                        )
-            else:
-                logger.error(f"Failed to create data table result for job {job_id}")
 
         else:
-            # Processing failed
             error_message = error if error else "Unknown error"
-            logger.error(
-                f"Data table processing failed for job {job_id}: {error_message}"
-            )
-
-            # Update job status to failed
+            logger.error(f"Data table processing failed for job {job_id}: {error_message}")
             data_table_job_crud.update_status(
                 db=db,
                 job_id=uuid.UUID(job_id),
@@ -511,10 +364,7 @@ async def handle_data_table_processing_webhook(
             )
 
     except Exception as e:
-        logger.error(
-            f"Error processing data table webhook for job {job_id}: {str(e)}",
-            exc_info=True,
-        )
+        logger.error(f"Error processing data table webhook for job {job_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Error processing webhook")
 
     return {

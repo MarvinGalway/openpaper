@@ -98,6 +98,27 @@ The summary should be accessible to readers with basic domain knowledge while ma
 
 
 ################################
+# PDF Processing Result        #
+################################
+
+
+class PDFProcessingResult(BaseModel):
+    """Result of an in-process PDF processing job."""
+
+    success: bool
+    job_id: str = ""
+    raw_content: Optional[str] = None
+    page_offset_map: Optional[Dict[str, Any]] = None
+    metadata: Optional[PaperMetadataExtraction] = None
+    s3_object_key: Optional[str] = None
+    file_url: Optional[str] = None
+    preview_url: Optional[str] = None
+    preview_object_key: Optional[str] = None
+    duration: Optional[float] = None
+    error: Optional[str] = None
+
+
+################################
 # Data-table related Schemas   #
 ################################
 

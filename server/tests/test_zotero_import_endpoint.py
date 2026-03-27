@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 
 def _make_user():
     from app.schemas.user import CurrentUser
-    return CurrentUser(id=uuid.uuid4(), email="test@example.com")
+    return CurrentUser(id=uuid.uuid4(), name="Test User")
 
 
 def _make_app():
@@ -141,10 +141,10 @@ class TestImportZoteroStreaming:
             with patch("app.api.paper_upload_api.LOCAL_MODE", True), \
                  patch("app.api.paper_upload_api.paper_crud") as mock_crud, \
                  patch("app.api.paper_upload_api.paper_upload_job_crud") as mock_job_crud, \
-                 patch("app.api.paper_upload_api.jobs_client") as mock_jobs:
+                 patch("app.api.paper_upload_api._run_upload_and_process", new_callable=AsyncMock):
                 mock_crud.get_by_source_hash.side_effect = hash_lookup
                 mock_job_crud.create.return_value = mock_job
-                mock_jobs.submit_pdf_processing_job_with_upload = AsyncMock(return_value="task-123")
+                mock_job_crud.mark_as_running.return_value = None
 
                 client = TestClient(app, raise_server_exceptions=True)
                 response = client.post(
@@ -171,12 +171,11 @@ class TestImportZoteroStreaming:
             with patch("app.api.paper_upload_api.LOCAL_MODE", True), \
                  patch("app.api.paper_upload_api.paper_crud") as mock_crud, \
                  patch("app.api.paper_upload_api.paper_upload_job_crud") as mock_job_crud, \
-                 patch("app.api.paper_upload_api.jobs_client") as mock_jobs:
+                 patch("app.api.paper_upload_api._run_upload_and_process", new_callable=AsyncMock,
+                       side_effect=Exception("connection refused")):
                 mock_crud.get_by_source_hash.return_value = None
                 mock_job_crud.create.return_value = mock_job
-                mock_jobs.submit_pdf_processing_job_with_upload = AsyncMock(
-                    side_effect=Exception("connection refused")
-                )
+                mock_job_crud.mark_as_running.return_value = None
 
                 client = TestClient(app, raise_server_exceptions=True)
                 response = client.post(

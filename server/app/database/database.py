@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
 
 from app.database.config import Settings
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -9,14 +9,23 @@ settings = Settings()
 
 SQLALCHEMY_DATABASE_URL = settings.DATABASE_URL
 
+_connect_args = {}
+if SQLALCHEMY_DATABASE_URL.startswith("sqlite"):
+    _connect_args = {"check_same_thread": False}
+
 engine = create_engine(
     SQLALCHEMY_DATABASE_URL,
-    pool_size=20,  # default 5
-    max_overflow=30,  # default 10
-    pool_timeout=60,  # default 30s
-    pool_pre_ping=True,  # Validate connections before use
-    pool_recycle=3600,  # default 3600
+    connect_args=_connect_args,
 )
+
+# Enable WAL mode and foreign key enforcement for SQLite
+if SQLALCHEMY_DATABASE_URL.startswith("sqlite"):
+    @event.listens_for(engine, "connect")
+    def set_sqlite_pragma(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
 
 SessionLocal: sessionmaker[Session] = sessionmaker(
     autocommit=False, autoflush=False, bind=engine

@@ -27,6 +27,7 @@ import { CreateProjectDialog } from "@/components/CreateProjectDialog";
 import { useRouter } from "next/navigation";
 import { UploadModal } from "@/components/UploadModal";
 import { usePapers } from "@/hooks/usePapers";
+import { ZoteroImportDialog } from "@/components/ZoteroImportDialog";
 
 const PageSkeleton = () => (
     <div className="w-full mx-auto p-4">
@@ -99,6 +100,8 @@ function PapersPageContent() {
     const [isUploadModalOpen, setUploadModalOpen] = useState(false);
     const [isUploadLimitDialogOpen, setUploadLimitDialogOpen] = useState(false);
     const [uploadLimitMessage, setUploadLimitMessage] = useState("");
+    const [isZoteroDialogOpen, setZoteroDialogOpen] = useState(false)
+    const isLocalMode = process.env.NEXT_PUBLIC_LOCAL_MODE === "true"
 
     // Check if upload is blocked due to subscription limits
     const isUploadBlocked = !subscriptionLoading && (isPaperUploadAtLimit(subscription) || isStorageAtLimit(subscription));
@@ -385,6 +388,7 @@ function PapersPageContent() {
                 onSubmit={handleCreateProjectSubmit}
             />
             <UploadModal open={isUploadModalOpen} onOpenChange={setUploadModalOpen} onUploadComplete={() => { mutate(); }} />
+            <ZoteroImportDialog open={isZoteroDialogOpen} onOpenChange={setZoteroDialogOpen} />
             <AlertDialog open={isUploadLimitDialogOpen} onOpenChange={setUploadLimitDialogOpen}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
@@ -409,6 +413,11 @@ function PapersPageContent() {
                         <Upload className="h-4 w-4 mr-2" />
                         Upload
                     </Button>
+                    {isLocalMode && (
+                        <Button variant="outline" onClick={() => setZoteroDialogOpen(true)}>
+                            Import from Zotero
+                        </Button>
+                    )}
                 </div>
             </div>
             <div className="flex-1 min-h-0">

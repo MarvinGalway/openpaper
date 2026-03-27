@@ -70,6 +70,7 @@ class PaperUpdate(PaperBase):
     journal: Optional[str] = None
     publisher: Optional[str] = None
     attempted_metadata_at: Optional[datetime] = None
+    source_hash: Optional[str] = None
 
 
 class PaperDocumentMetadata(BaseModel):
@@ -80,6 +81,18 @@ class PaperDocumentMetadata(BaseModel):
 # Paper CRUD that inherits from the base CRUD
 class PaperCRUD(CRUDBase["Paper", PaperCreate, PaperUpdate]):
     """CRUD operations specifically for Document model"""
+
+    def get_by_source_hash(
+        self,
+        db: Session,
+        source_hash: str,
+        user: Optional[CurrentUser] = None,
+    ) -> Optional["Paper"]:
+        """Return a paper whose source_hash matches, optionally scoped to a user."""
+        query = db.query(Paper).filter(Paper.source_hash == source_hash)
+        if user:
+            query = query.filter(Paper.user_id == user.id)
+        return query.first()
 
     def read_raw_document_content(
         self,

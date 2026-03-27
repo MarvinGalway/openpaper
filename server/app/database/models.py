@@ -220,6 +220,7 @@ class PaperUploadJob(Base):
     started_at = Column(DateTime(timezone=True), nullable=True)
     completed_at = Column(DateTime(timezone=True), nullable=True)
     task_id = Column(String, nullable=True)  # For tracking task in Celery
+    source_hash = Column(String, nullable=True)  # SHA-256 of uploaded file, for dedup
 
     user = relationship("User", back_populates="paper_upload_jobs")
 
@@ -427,6 +428,9 @@ class Paper(Base):
         ForeignKey("papers.id", ondelete="SET NULL"),
         nullable=True,
     )
+
+    # SHA-256 hash of the original source file, used for deduplication on import.
+    source_hash = Column(String, nullable=True, index=True)
 
     user = relationship("User", back_populates="papers")
     conversations = relationship(

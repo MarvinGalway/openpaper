@@ -235,6 +235,7 @@ async def handle_paper_processing_webhook(
                     raw_content=result.raw_content,
                     page_offset_map=result.page_offset_map,
                     size_in_kb=size_in_kb,
+                    source_hash=job.source_hash if job.source_hash else None,
                 ),
                 db_obj=existing_paper,
                 user=job_user,

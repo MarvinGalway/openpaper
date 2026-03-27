@@ -16,6 +16,7 @@ from app.database.crud.projects.project_paper_crud import project_paper_crud
 from app.database.database import get_db
 from app.database.models import ConversableType
 from app.database.telemetry import track_event
+import httpx
 from app.llm.base import LLMProvider
 from app.llm.citation_handler import CitationHandler
 from app.llm.operations import operations
@@ -37,6 +38,14 @@ logger.setLevel(logging.INFO)
 message_router = APIRouter()
 
 END_DELIMITER = "END_OF_STREAM"
+
+
+def _user_facing_error(e: Exception) -> str:
+    """Return a clean, user-facing error message for streaming errors."""
+    msg = str(e)
+    if "429" in msg or "Too Many Requests" in msg or "rate" in msg.lower():
+        return "The AI provider is rate-limited. Please wait a moment and try again."
+    return "An error occurred while generating a response. Please try again."
 
 
 async def _stream_chat_chunks(
@@ -298,7 +307,7 @@ async def chat_message_multipaper(
                 )
 
                 logger.error(f"Error in streaming response: {e}", exc_info=True)
-                yield f"{json.dumps({'type': 'error', 'content': str(e)})}{END_DELIMITER}"
+                yield f"{json.dumps({'type': 'error', 'content': _user_facing_error(e)})}{END_DELIMITER}"
 
         return StreamingResponse(response_generator(), media_type="text/event-stream")
 
@@ -433,7 +442,7 @@ async def chat_message_stream(
                 )
 
                 logger.error(f"Error in streaming response: {e}", exc_info=True)
-                yield f"{json.dumps({'type': 'error', 'content': str(e)})}{END_DELIMITER}"
+                yield f"{json.dumps({'type': 'error', 'content': _user_facing_error(e)})}{END_DELIMITER}"
 
         return StreamingResponse(response_generator(), media_type="text/event-stream")
 

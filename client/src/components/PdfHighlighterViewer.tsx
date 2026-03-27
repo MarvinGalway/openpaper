@@ -811,13 +811,10 @@ export function PdfHighlighterViewer(props: PdfHighlighterViewerProps) {
 						// Store PDF document ref for text extraction
 						if (pdfDocumentRef.current !== pdfDocument) {
 							pdfDocumentRef.current = pdfDocument;
-							if (!pdfReady) {
-								setPdfReady(true);
-							}
-						}
-						// Set numPages when document loads
-						if (pdfDocument.numPages !== numPages) {
-							setNumPages(pdfDocument.numPages);
+							setTimeout(() => {
+								if (!pdfReady) setPdfReady(true);
+								if (pdfDocument.numPages !== numPages) setNumPages(pdfDocument.numPages);
+							}, 0);
 						}
 
 						return (

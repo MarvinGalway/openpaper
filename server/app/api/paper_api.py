@@ -108,9 +108,7 @@ async def get_active_paper_ids(
         db, user=current_user, status=PaperStatus.reading
     )
     if not papers:
-        return JSONResponse(
-            status_code=404, content={"message": "No active papers found"}
-        )
+        return JSONResponse(status_code=200, content={"papers": []})
 
     data = [
         {
@@ -363,11 +361,8 @@ async def get_mru_paper_conversation(
     )
 
     if not conversations or len(conversations) == 0:
-        # No conversations found for the document
         logger.info(f"No conversations found for document ID {paper_id}")
-        return JSONResponse(
-            status_code=404, content={"message": "No conversations found"}
-        )
+        return JSONResponse(status_code=200, content={"id": None})
 
     latest_conversation = conversations[-1]
 

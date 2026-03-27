@@ -279,7 +279,9 @@ const UsageLimitCard = ({
 
 export function AppSidebar() {
     const router = useRouter();
-    const { user, logout } = useAuth();
+    const { user: authUser, logout } = useAuth();
+    const [mounted, setMounted] = useState(false);
+    const user = mounted ? authUser : null;
     const [allPapers, setAllPapers] = useState<PaperItem[]>([]);
     const [projects, setProjects] = useState<Project[]>([]);
     const [everythingConversations, setEverythingConversations] = useState<Conversation[]>([]);
@@ -287,6 +289,10 @@ export function AppSidebar() {
     const { subscription, loading: subscriptionLoading } = useSubscription();
     const [dismissedWarning, setDismissedWarning] = useState<string | null>(null);
     const isMobile = useIsMobile();
+
+    useEffect(() => {
+        setMounted(true);
+    }, []);
 
     useEffect(() => {
         if (!user) {

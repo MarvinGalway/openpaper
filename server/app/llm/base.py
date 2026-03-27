@@ -31,6 +31,12 @@ class BaseLLMClient:
     """Unified LLM client that supports multiple providers"""
 
     def __init__(self, default_provider: LLMProvider = LLMProvider.GEMINI):
+        env_provider = os.getenv("DEFAULT_LLM_PROVIDER")
+        if env_provider:
+            try:
+                default_provider = LLMProvider(env_provider.lower())
+            except ValueError:
+                logger.warning("Unknown DEFAULT_LLM_PROVIDER %r, ignoring", env_provider)
         self.default_provider = default_provider
         self._providers: Dict[LLMProvider, BaseLLMProvider] = {}
 

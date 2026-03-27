@@ -14,6 +14,7 @@ class PaperUploadJobBase(BaseModel):
     started_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
     task_id: Optional[str] = None
+    source_hash: Optional[str] = None
 
 
 class PaperUploadJobCreate(PaperUploadJobBase):

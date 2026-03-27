@@ -16,6 +16,9 @@ client/node_modules
 !.yarn/releases
 !.yarn/versions
 
+# Yarn Integrity file
+client/.yarn/install-state.gz
+
 # testing
 client/coverage
 
@@ -49,3 +52,5 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+

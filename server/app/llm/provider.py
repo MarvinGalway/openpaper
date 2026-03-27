@@ -50,6 +50,7 @@ class LLMProvider(Enum):
     OPENAI = "openai"
     GROQ = "groq"
     CEREBRAS = "cerebras"
+    OPENROUTER = "openrouter"
 
 
 class LLMResponse:

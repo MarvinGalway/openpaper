@@ -7,7 +7,10 @@ from dotenv import load_dotenv
 from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
 from pydantic_settings import BaseSettings
 
-load_dotenv()
+load_dotenv(
+    dotenv_path=os.path.join(os.path.dirname(__file__), "..", "..", ".env"),
+    override=True,
+)
 
 
 class Settings(BaseSettings):

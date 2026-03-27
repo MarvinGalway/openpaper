@@ -34,9 +34,20 @@ class BaseLLMClient:
         self.default_provider = default_provider
         self._providers: Dict[LLMProvider, BaseLLMProvider] = {}
 
-        # Initialize all providers to ensure they are ready for use
+        # Initialize providers, skipping those with missing credentials
         for provider in LLMProvider:
-            self._initialize_provider(provider)
+            try:
+                self._initialize_provider(provider)
+            except (ValueError, Exception) as e:
+                logger.debug("Provider %s not available: %s", provider.value, e)
+
+        # Fall back to first available provider if the requested default is unavailable
+        if self.default_provider not in self._providers and self._providers:
+            self.default_provider = next(iter(self._providers))
+            logger.warning(
+                "Default provider unavailable, falling back to %s",
+                self.default_provider.value,
+            )
 
     def get_chat_model_options(self) -> Dict[LLMProvider, str]:
         def _get_display_name(model_name: str) -> str:
@@ -79,6 +90,13 @@ class BaseLLMClient:
                     base_url=os.getenv("CEREBRAS_BASE_URL"),
                     default_model="gpt-oss-120b",
                     fast_model="zai-glm-4.7",
+                )
+            elif provider == LLMProvider.OPENROUTER:
+                self._providers[provider] = OpenAIProvider(
+                    api_key=os.getenv("OPENROUTER_API_KEY"),
+                    base_url=os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
+                    default_model=os.getenv("OPENROUTER_DEFAULT_MODEL", "google/gemini-2.0-flash-001"),
+                    fast_model=os.getenv("OPENROUTER_FAST_MODEL", "google/gemini-2.0-flash-001"),
                 )
             else:
                 raise ValueError(f"Unsupported LLM provider: {provider}")

@@ -7,17 +7,20 @@ from posthog import Posthog
 POSTHOG_API_KEY = os.getenv("POSTHOG_API_KEY", None)
 DEBUG = os.getenv("DEBUG", "False").lower() in ("true", "1", "t")
 
+_posthog_key = POSTHOG_API_KEY or "disabled"
 posthog = Posthog(
-    POSTHOG_API_KEY,
+    _posthog_key,
     host="https://us.i.posthog.com",
     enable_exception_autocapture=True,
+    disabled=not POSTHOG_API_KEY,
 )
 
 posthog_sync = Posthog(
-    POSTHOG_API_KEY,
+    _posthog_key,
     host="https://us.i.posthog.com",
     sync_mode=True,
     enable_exception_autocapture=True,
+    disabled=not POSTHOG_API_KEY,
 )
 
 if DEBUG:

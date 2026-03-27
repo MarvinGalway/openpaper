@@ -1,11 +1,12 @@
 import logging
+import os
 import uuid
 from typing import Annotated, Optional
 
 from app.database.crud.subscription_crud import subscription_crud
 from app.database.crud.user_crud import user as user_crud
 from app.database.database import get_db
-from app.schemas.user import CurrentUser
+from app.schemas.user import CurrentUser, UserCreateWithProvider
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import APIKeyHeader
 from sqlalchemy.orm import Session
@@ -18,6 +19,37 @@ SESSION_COOKIE_NAME = "session_token"
 # Setup header auth
 api_key_header = APIKeyHeader(name="Authorization", auto_error=False)
 
+DEV_AUTO_LOGIN = os.getenv("DEV_AUTO_LOGIN", "false").lower() == "true"
+DEV_USER_EMAIL = "dev@example.com"
+DEV_USER_UUID = uuid.UUID("00000000-0000-0000-0000-000000000001")
+
+
+def _get_or_create_dev_user(db: Session) -> CurrentUser:
+    """Return a persistent dev user, creating it in the DB if needed."""
+    db_user = user_crud.get_by_email(db, email=DEV_USER_EMAIL)
+    if not db_user:
+        db_user = user_crud.create_with_provider(
+            db,
+            obj_in=UserCreateWithProvider(
+                email=DEV_USER_EMAIL,
+                name="Dev User",
+                auth_provider="dev",
+                provider_user_id="dev",
+                is_email_verified=True,
+                is_active=True,
+            ),
+        )
+        logger.warning("DEV_AUTO_LOGIN: created dev user %s", DEV_USER_EMAIL)
+    return CurrentUser(
+        id=uuid.UUID(str(db_user.id)),
+        email=str(db_user.email),
+        name=db_user.name,  # type: ignore
+        is_admin=bool(db_user.is_admin),
+        picture=db_user.picture,  # type: ignore
+        is_email_verified=True,
+        is_active=True,
+    )
+
 
 def get_current_user(
     request: Request,
@@ -29,6 +61,9 @@ def get_current_user(
 
     This is a FastAPI dependency that can be used in route functions.
     """
+    if DEV_AUTO_LOGIN:
+        return _get_or_create_dev_user(db)
+
     token = None
 
     # First try from Authorization header

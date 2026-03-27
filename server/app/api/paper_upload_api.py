@@ -30,9 +30,8 @@ from app.database.crud.paper_upload_crud import (
     PaperUploadJobUpdate,
     paper_upload_job_crud,
 )
-from app.database.models import Paper
 from app.database.database import get_db
-from app.database.models import JobStatus, PaperUploadJob
+from app.database.models import JobStatus, Paper, PaperUploadJob
 from app.database.telemetry import track_event
 from app.helpers.parser import validate_pdf_content, validate_url_and_fetch_pdf
 from app.helpers.pdf_jobs import jobs_client
@@ -439,6 +438,11 @@ async def _zotero_import_generator(
                         obj_in=PaperUploadJobUpdate(task_id=task_id),
                         user=current_user,
                     )
+                    track_event(
+                        "paper_upload_submitted_to_microservice",
+                        properties={"task_id": task_id},
+                        user_id=str(current_user.id),
+                    )
                     imported += 1
                     yield json.dumps({
                         "status": "IMPORTED",
@@ -490,7 +494,7 @@ async def import_zotero_sse(
         )
 
     directory = Path(request.directory).expanduser().resolve()
-    if not directory.exists():
+    if not directory.exists() or not directory.is_dir():
         return JSONResponse(
             status_code=400,
             content={"message": f"Directory not found: {directory}"},

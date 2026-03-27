@@ -3,8 +3,6 @@ Phase 5 — Zotero Import Button
 Tests for AC-09, AC-11: SSE endpoint guard and streaming events.
 """
 import json
-import os
-import sys
 import uuid
 import tempfile
 from pathlib import Path
@@ -25,8 +23,8 @@ def _make_user():
     return CurrentUser(id=uuid.uuid4(), email="test@example.com")
 
 
-def _make_app(local_mode: str = "true"):
-    """Return (TestClient, mock_db) with LOCAL_MODE patched at module level."""
+def _make_app():
+    """Return (app, user, mock_db) with paper_upload_router mounted."""
     from app.api.paper_upload_api import paper_upload_router
     from app.auth.dependencies import get_required_user
     from app.database.database import get_db

@@ -14,9 +14,12 @@ PDF processing microservice. The architecture is:
 The client can poll the job status using the same job_id throughout the process.
 """
 
+import hashlib
+import json
 import logging
 from datetime import datetime, timezone
-from typing import Optional, Union
+from pathlib import Path
+from typing import AsyncGenerator, Optional, Union
 from uuid import UUID
 
 from app.api.webhook_api import handle_failed_upload
@@ -27,19 +30,21 @@ from app.database.crud.paper_upload_crud import (
     PaperUploadJobUpdate,
     paper_upload_job_crud,
 )
+from app.database.models import Paper
 from app.database.database import get_db
 from app.database.models import JobStatus, PaperUploadJob
 from app.database.telemetry import track_event
 from app.helpers.parser import validate_pdf_content, validate_url_and_fetch_pdf
 from app.helpers.pdf_jobs import jobs_client
 from app.helpers.subscription_limits import (
+    LOCAL_MODE,
     can_user_access_knowledge_base,
     can_user_upload_paper,
 )
 from app.schemas.user import CurrentUser
 from dotenv import load_dotenv
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Request, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, HttpUrl
 from sqlalchemy.orm import Session
 
@@ -53,6 +58,17 @@ paper_upload_router = APIRouter()
 
 class UploadFromUrlSchema(BaseModel):
     url: HttpUrl
+
+
+@paper_upload_router.get("/check-hash/{file_hash}")
+async def check_paper_hash(
+    file_hash: str,
+    current_user: CurrentUser = Depends(get_required_user),
+    db: Session = Depends(get_db),
+):
+    """Check whether a paper with the given SHA-256 source_hash already exists."""
+    paper: Optional[Paper] = paper_crud.get_by_source_hash(db, file_hash, user=current_user)
+    return {"exists": paper is not None}
 
 
 @paper_upload_router.get("/status/{job_id}")
@@ -120,9 +136,12 @@ async def get_upload_status(
         "has_file_url": bool(paper.file_url) if paper else False,
         "has_metadata": bool(paper.abstract) if paper else False,
         "paper_id": str(paper.id) if paper else None,
+        "celery_status": None,
+        "celery_progress_message": None,
+        "celery_error": None,
     }
 
-    # Add Celery task information if available
+    # Override Celery fields when a task status is available
     if celery_task_status:
         response_content.update(
             {
@@ -142,6 +161,7 @@ async def upload_pdf_from_url(
     current_user: CurrentUser = Depends(get_required_user),
     db: Session = Depends(get_db),
     project_id: Optional[str] = None,
+    source_hash: Optional[str] = None,
 ):
     """
     Upload a document from a given URL, rather than the raw file.
@@ -167,6 +187,7 @@ async def upload_pdf_from_url(
     # Create the paper upload job
     paper_upload_job_obj = PaperUploadJobCreate(
         started_at=datetime.now(timezone.utc),
+        source_hash=source_hash,
     )
 
     paper_upload_job: PaperUploadJob = paper_upload_job_crud.create(
@@ -214,6 +235,7 @@ async def upload_pdf(
     current_user: CurrentUser = Depends(get_required_user),
     db: Session = Depends(get_db),
     project_id: Optional[str] = None,
+    source_hash: Optional[str] = None,
 ):
     """
     Upload a PDF file
@@ -247,6 +269,7 @@ async def upload_pdf(
     # Create the paper upload job
     paper_upload_job_obj = PaperUploadJobCreate(
         started_at=datetime.now(timezone.utc),
+        source_hash=source_hash,
     )
 
     paper_upload_job: PaperUploadJob = paper_upload_job_crud.create(
@@ -354,3 +377,126 @@ async def upload_raw_file_microservice(
             job_id=str(paper_upload_job.id),
             user=current_user,
         )
+
+
+_END_DELIMITER = "END_OF_STREAM"
+
+
+class ImportZoteroRequest(BaseModel):
+    directory: str
+
+
+async def _zotero_import_generator(
+    directory: Path,
+    current_user: CurrentUser,
+    db: Session,
+) -> AsyncGenerator[str, None]:
+    """Async generator that scans a directory and streams SSE events per PDF."""
+    imported = skipped = failed = 0
+
+    pdf_files = sorted(directory.rglob("*.pdf"))
+
+    for pdf_path in pdf_files:
+        filename = pdf_path.name
+        try:
+            data = pdf_path.read_bytes()
+            file_hash = hashlib.sha256(data).hexdigest()
+
+            existing = paper_crud.get_by_source_hash(db, file_hash, user=current_user)
+
+            if existing:
+                skipped += 1
+                yield json.dumps({
+                    "status": "SKIPPED",
+                    "filename": filename,
+                    "reason": "already exists",
+                }) + _END_DELIMITER
+            else:
+                paper_upload_job = paper_upload_job_crud.create(
+                    db=db,
+                    obj_in=PaperUploadJobCreate(
+                        started_at=datetime.now(timezone.utc),
+                        source_hash=file_hash,
+                    ),
+                    user=current_user,
+                )
+                paper_upload_job_crud.mark_as_running(
+                    db=db,
+                    job_id=str(paper_upload_job.id),
+                    user=current_user,
+                )
+                try:
+                    task_id = await jobs_client.submit_pdf_processing_job_with_upload(
+                        pdf_bytes=data,
+                        paper_upload_job=paper_upload_job,
+                        db=db,
+                        user=current_user,
+                        project_id=None,
+                    )
+                    paper_upload_job_crud.update(
+                        db=db,
+                        db_obj=paper_upload_job,
+                        obj_in=PaperUploadJobUpdate(task_id=task_id),
+                        user=current_user,
+                    )
+                    imported += 1
+                    yield json.dumps({
+                        "status": "IMPORTED",
+                        "filename": filename,
+                    }) + _END_DELIMITER
+                except Exception as e:
+                    paper_upload_job_crud.mark_as_failed(
+                        db=db,
+                        job_id=str(paper_upload_job.id),
+                        user=current_user,
+                    )
+                    failed += 1
+                    yield json.dumps({
+                        "status": "FAILED",
+                        "filename": filename,
+                        "reason": str(e),
+                    }) + _END_DELIMITER
+
+        except Exception as e:
+            failed += 1
+            yield json.dumps({
+                "status": "FAILED",
+                "filename": filename,
+                "reason": str(e),
+            }) + _END_DELIMITER
+
+    yield json.dumps({
+        "status": "DONE",
+        "imported": imported,
+        "skipped": skipped,
+        "failed": failed,
+    }) + _END_DELIMITER
+
+
+@paper_upload_router.post("/import-zotero")
+async def import_zotero_sse(
+    request: ImportZoteroRequest,
+    current_user: CurrentUser = Depends(get_required_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Stream Zotero directory import results as SSE events.
+    Only available when LOCAL_MODE=true.
+    """
+    if not LOCAL_MODE:
+        return JSONResponse(
+            status_code=403,
+            content={"message": "Zotero import is only available in LOCAL_MODE."},
+        )
+
+    directory = Path(request.directory).expanduser().resolve()
+    if not directory.exists():
+        return JSONResponse(
+            status_code=400,
+            content={"message": f"Directory not found: {directory}"},
+        )
+
+    return StreamingResponse(
+        _zotero_import_generator(directory, current_user, db),
+        media_type="text/event-stream",
+    )

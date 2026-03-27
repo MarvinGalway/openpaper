@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import {
     Dialog,
     DialogContent,
@@ -63,6 +63,12 @@ export function ZoteroImportDialog({
     const [summary, setSummary] = useState<DoneSummary | null>(null)
     const logRef = useRef<HTMLDivElement>(null)
 
+    useEffect(() => {
+        if (logRef.current) {
+            logRef.current.scrollTop = logRef.current.scrollHeight
+        }
+    }, [entries.length])
+
     const handleClose = () => {
         if (phase === "running") return
         setPhase("idle")
@@ -88,37 +94,39 @@ export function ZoteroImportDialog({
             const decoder = new TextDecoder()
             let buffer = ""
 
-            while (true) {
-                const { done, value } = await reader.read()
-                if (done) break
+            try {
+                while (true) {
+                    const { done, value } = await reader.read()
+                    if (done) break
 
-                buffer += decoder.decode(value, { stream: true })
-                const parts = buffer.split(END_DELIMITER)
-                buffer = parts.pop() || ""
+                    buffer += decoder.decode(value, { stream: true })
+                    const parts = buffer.split(END_DELIMITER)
+                    buffer = parts.pop() || ""
 
-                for (const part of parts) {
-                    if (!part.trim()) continue
-                    try {
-                        const event = JSON.parse(part.trim())
-                        if (event.status === "DONE") {
-                            setSummary({
-                                imported: event.imported,
-                                skipped: event.skipped,
-                                failed: event.failed,
-                            })
-                            setPhase("done")
-                        } else {
-                            setEntries(prev => [...prev, event as LogEntry])
-                            // Auto-scroll to bottom
-                            setTimeout(() => {
-                                if (logRef.current) {
-                                    logRef.current.scrollTop = logRef.current.scrollHeight
-                                }
-                            }, 0)
+                    for (const part of parts) {
+                        if (!part.trim()) continue
+                        try {
+                            const event = JSON.parse(part.trim())
+                            if (event.status === "DONE") {
+                                setSummary({
+                                    imported: event.imported,
+                                    skipped: event.skipped,
+                                    failed: event.failed,
+                                })
+                                setPhase("done")
+                            } else {
+                                setEntries(prev => [...prev, event as LogEntry])
+                            }
+                        } catch {
+                            // ignore malformed events
                         }
-                    } catch {
-                        // ignore malformed events
                     }
+                }
+            } finally {
+                try {
+                    reader.releaseLock()
+                } catch (lockError) {
+                    console.warn("Error releasing reader lock:", lockError)
                 }
             }
         } catch (err) {

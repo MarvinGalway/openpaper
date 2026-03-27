@@ -7,6 +7,7 @@ based on their subscription plan.
 """
 
 import logging
+import os
 from datetime import datetime, timezone
 from typing import Dict, Optional
 
@@ -23,6 +24,8 @@ from app.schemas.user import CurrentUser
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
+
+LOCAL_MODE = os.environ.get("LOCAL_MODE", "").lower() == "true"
 
 PAPER_UPLOAD_KEY = "paper_uploads"
 KB_SIZE_KEY = "knowledge_base_size"
@@ -99,6 +102,8 @@ def can_user_upload_paper(db: Session, user: CurrentUser) -> tuple[bool, Optiona
     Returns:
         tuple: (can_upload: bool, error_message: Optional[str])
     """
+    if LOCAL_MODE:
+        return True, None
     plan = get_user_subscription_plan(db, user)
     limits = get_plan_limits(plan)
 
@@ -142,6 +147,8 @@ def can_user_create_audio_overview(
     Returns:
         tuple: (can_create: bool, error_message: Optional[str])
     """
+    if LOCAL_MODE:
+        return True, None
     plan = get_user_subscription_plan(db, user)
     limits = get_plan_limits(plan)
 
@@ -185,6 +192,8 @@ def can_user_create_project(
     Returns:
         tuple: (can_create: bool, error_message: Optional[str])
     """
+    if LOCAL_MODE:
+        return True, None
     plan = get_user_subscription_plan(db, user)
     limits = get_plan_limits(plan)
 
@@ -230,6 +239,8 @@ def can_user_access_knowledge_base(
     Returns:
         tuple: (can_access: bool, error_message: Optional[str])
     """
+    if LOCAL_MODE:
+        return True, None
     plan = get_user_subscription_plan(db, user)
     limits = get_plan_limits(plan)
 
@@ -273,6 +284,8 @@ def can_user_create_data_table_job(
     Returns:
         tuple: (can_create: bool, error_message: Optional[str])
     """
+    if LOCAL_MODE:
+        return True, None
     plan = get_user_subscription_plan(db, user)
     limits = get_plan_limits(plan)
 
@@ -318,6 +331,8 @@ def can_user_run_discover_search(
     Returns:
         tuple: (can_search: bool, error_message: Optional[str])
     """
+    if LOCAL_MODE:
+        return True, None
     plan = get_user_subscription_plan(db, user)
     limits = get_plan_limits(plan)
 

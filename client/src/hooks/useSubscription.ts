@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback } from 'react';
 import { fetchFromApi } from '@/lib/api';
 import { SubscriptionData, UseSubscriptionReturn } from '@/lib/schema';
 
+const LOCAL_MODE = process.env.NEXT_PUBLIC_LOCAL_MODE === 'true';
+
 export const useSubscription = (): UseSubscriptionReturn => {
     const [subscription, setSubscription] = useState<SubscriptionData | null>(null);
     const [loading, setLoading] = useState<boolean>(true);
@@ -35,6 +37,7 @@ export const useSubscription = (): UseSubscriptionReturn => {
 
 // Helper functions for common subscription checks
 export const getStorageUsagePercentage = (subscription: SubscriptionData | null): number => {
+    if (LOCAL_MODE) return 0;
     if (!subscription) return 0;
     const { knowledge_base_size, knowledge_base_size_remaining } = subscription.usage;
     const total = knowledge_base_size + knowledge_base_size_remaining;
@@ -51,6 +54,7 @@ export const isStorageAtLimit = (subscription: SubscriptionData | null): boolean
 };
 
 export const getPaperUploadPercentage = (subscription: SubscriptionData | null): number => {
+    if (LOCAL_MODE) return 0;
     if (!subscription) return 0;
     const { paper_uploads, paper_uploads_remaining } = subscription.usage;
     const total = paper_uploads + paper_uploads_remaining;
@@ -78,6 +82,7 @@ export const formatFileSize = (sizeInKb: number): string => {
 
 // Chat credit helper functions
 export const getChatCreditUsagePercentage = (subscription: SubscriptionData | null): number => {
+    if (LOCAL_MODE) return 0;
     if (!subscription) return 0;
     const { chat_credits_used, chat_credits_remaining } = subscription.usage;
     const total = chat_credits_used + chat_credits_remaining;
@@ -96,6 +101,7 @@ export const isChatCreditAtLimit = (subscription: SubscriptionData | null): bool
 
 // Audio overview credit helper functions
 export const getAudioOverviewUsagePercentage = (subscription: SubscriptionData | null): number => {
+    if (LOCAL_MODE) return 0;
     if (!subscription) return 0;
     const { audio_overviews_used: audio_overviews, audio_overviews_remaining } = subscription.usage;
     const total = audio_overviews + audio_overviews_remaining;
@@ -113,6 +119,7 @@ export const isAudioOverviewAtLimit = (subscription: SubscriptionData | null): b
 
 // Project usage helper functions
 export const getProjectUsagePercentage = (subscription: SubscriptionData | null): number => {
+    if (LOCAL_MODE) return 0;
     if (!subscription) return 0;
     const { projects, projects_remaining } = subscription.usage;
     const total = projects + projects_remaining;
@@ -130,6 +137,7 @@ export const isProjectAtLimit = (subscription: SubscriptionData | null): boolean
 
 // Data table usage helper functions
 export const getDataTableUsagePercentage = (subscription: SubscriptionData | null): number => {
+    if (LOCAL_MODE) return 0;
     if (!subscription) return 0;
     const { data_tables_used, data_tables_remaining } = subscription.usage;
     const total = data_tables_used + data_tables_remaining;
@@ -147,6 +155,7 @@ export const isDataTableAtLimit = (subscription: SubscriptionData | null): boole
 
 // Discover search usage helper functions
 export const getDiscoverSearchUsagePercentage = (subscription: SubscriptionData | null): number => {
+    if (LOCAL_MODE) return 0;
     if (!subscription) return 0;
     const { discover_searches_used, discover_searches_remaining } = subscription.usage;
     const total = discover_searches_used + discover_searches_remaining;
@@ -159,6 +168,7 @@ export const isDiscoverSearchNearLimit = (subscription: SubscriptionData | null,
 };
 
 export const isDiscoverSearchAtLimit = (subscription: SubscriptionData | null): boolean => {
+    if (LOCAL_MODE) return false;
     if (!subscription) return false;
     return subscription.usage.discover_searches_remaining <= 0;
 };

@@ -13,6 +13,7 @@ import {
     Focus,
     Lightbulb,
     AudioLines,
+    Pencil,
 } from 'lucide-react';
 import { toast } from "sonner";
 
@@ -61,12 +62,18 @@ const AudioTool = {
     icon: AudioLines,
 }
 
+const WriteTool = {
+    name: "Write",
+    icon: Pencil,
+}
+
 const PaperToolset = {
     nav: [
         OverviewTool,
         ChatTool,
         AudioTool,
         AnnotationsTool,
+        WriteTool,
         FocusTool,
     ],
 }

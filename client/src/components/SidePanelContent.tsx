@@ -52,6 +52,7 @@ import { useAuth } from '@/lib/auth';
 import { useSubscription, getChatCreditUsagePercentage, isChatCreditAtLimit, isChatCreditNearLimit } from '@/hooks/useSubscription';
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
 import { getAlphaHashToBackgroundColor, getInitials } from '@/lib/utils';
+import { WriterView } from '@/components/paper/WriterView';
 
 
 interface SidePanelContentProps {
@@ -237,33 +238,22 @@ export function SidePanelContent({
 
         // Initialize conversation once paper data is available
         async function fetchConversation() {
-            let retrievedConversationId = null;
             try {
                 const response = await fetchFromApi(`/api/paper/conversation?paper_id=${id}`, {
                     method: 'GET',
                 });
 
                 if (response && response.id) {
-                    retrievedConversationId = response.id;
+                    setConversationId(response.id);
+                } else {
+                    // No conversation exists yet — create one
+                    const newConversationResponse = await fetchFromApi(`/api/conversation/paper/${id}`, {
+                        method: 'POST',
+                    });
+                    setConversationId(newConversationResponse.id);
                 }
-                setConversationId(retrievedConversationId);
             } catch (error) {
-                console.error('Error fetching conversation ID:', error);
-
-                try {
-
-                    if (!retrievedConversationId) {
-                        // If no conversation ID is returned, create a new one
-                        const newConversationResponse = await fetchFromApi(`/api/conversation/paper/${id}`, {
-                            method: 'POST',
-                        });
-                        retrievedConversationId = newConversationResponse.id;
-                    }
-
-                    setConversationId(retrievedConversationId);
-                } catch (error) {
-                    console.error('Error fetching conversation:', error);
-                }
+                console.error('Error initializing conversation:', error);
             }
         }
 
@@ -485,6 +475,7 @@ export function SidePanelContent({
             let chunkCount = 0;
             let contentChunks = 0;
             let referenceChunks = 0;
+            let streamError: Error | null = null;
 
             while (true) {
                 const { done, value } = await reader.read();
@@ -544,7 +535,8 @@ export function SidePanelContent({
                             setStreamingReferences(chunkContent);
                         } else if (chunkType === 'error') {
                             console.error('Server error in stream:', chunkContent);
-                            throw new Error(`Server error: ${chunkContent}`);
+                            streamError = new Error(`Server error: ${chunkContent}`);
+                            break;
                         } else {
                             console.warn(`Unknown chunk type: ${chunkType}`);
                         }
@@ -554,7 +546,11 @@ export function SidePanelContent({
                         continue;
                     }
                 }
+
+                if (streamError) break;
             }
+
+            if (streamError) throw streamError;
 
             console.log(`Stream completed. Processed ${chunkCount} chunks (${contentChunks} content, ${referenceChunks} references).`);
             console.log("Final accumulated content:", accumulatedContent);
@@ -900,6 +896,13 @@ export function SidePanelContent({
                                         paper_id={id}
                                         paper_title={paperData.title}
                                         setExplicitSearchTerm={setExplicitSearchTerm} />
+                                </div>
+                            )
+                        }
+                        {
+                            rightSideFunction === 'Write' && (
+                                <div className={`flex flex-col ${heightClass}`}>
+                                    <WriterView paperId={id} />
                                 </div>
                             )
                         }

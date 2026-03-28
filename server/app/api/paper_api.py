@@ -81,7 +81,7 @@ async def get_paper_ids(
             "institutions": paper.institutions,
             "keywords": paper.keywords,
             "status": paper.status,
-            "preview_url": paper.preview_url,
+            "preview_url": s3_service.normalize_url(paper.preview_url),
             "size_in_kb": paper.size_in_kb,
             "publish_date": (str(paper.publish_date) if paper.publish_date else None),
             "file_url": file_urls.get(str(paper.id)),
@@ -119,7 +119,7 @@ async def get_active_paper_ids(
             "institutions": paper.institutions,
             "keywords": paper.keywords,
             "status": paper.status,
-            "preview_url": paper.preview_url,
+            "preview_url": s3_service.normalize_url(paper.preview_url),
             "size_in_kb": paper.size_in_kb,
             "publish_date": (str(paper.publish_date) if paper.publish_date else None),
         }
@@ -129,6 +129,32 @@ async def get_active_paper_ids(
     return JSONResponse(
         status_code=200,
         content={"papers": data},
+    )
+
+
+@paper_router.get("/notes")
+async def list_paper_notes(
+    paper_id: str,
+    db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(get_required_user),
+):
+    """
+    List all notes for a paper, ordered by created_at desc.
+    """
+    target_paper = paper_crud.get(
+        db, id=paper_id, user=current_user, update_last_accessed=False
+    )
+
+    if not target_paper:
+        raise HTTPException(status_code=404, detail=f"No document with id {paper_id}")
+
+    notes = paper_note_crud.get_notes_by_paper_id(
+        db, paper_id=paper_id, user=current_user
+    )
+
+    return JSONResponse(
+        content={"notes": [note.to_dict() for note in notes]},
+        status_code=200,
     )
 
 
@@ -158,6 +184,25 @@ async def get_paper_note(
     raise HTTPException(
         status_code=404, detail=f"Paper Note does not exist for document {paper_id}"
     )
+
+
+@paper_router.get("/note/{note_id}")
+async def get_paper_note_by_id(
+    note_id: str,
+    db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(get_required_user),
+):
+    """
+    Get a single paper note by its own ID.
+    """
+    paper_note = paper_note_crud.get_note_by_id(
+        db, note_id=note_id, user=current_user
+    )
+
+    if not paper_note:
+        raise HTTPException(status_code=404, detail=f"No paper note with id {note_id}")
+
+    return JSONResponse(content=paper_note.to_dict(), status_code=200)
 
 
 @paper_router.post("/note")
@@ -269,7 +314,7 @@ async def get_relevant_papers(
                     "institutions": paper.institutions,
                     "keywords": paper.keywords,
                     "status": paper.status,
-                    "preview_url": paper.preview_url,
+                    "preview_url": s3_service.normalize_url(paper.preview_url),
                     "size_in_kb": paper.size_in_kb,
                 }
                 for paper in papers
@@ -278,35 +323,27 @@ async def get_relevant_papers(
     )
 
 
-@paper_router.put("/note")
+@paper_router.put("/note/{note_id}")
 async def update_paper_note(
-    paper_id: str,
+    note_id: str,
     request: UpdatePaperNoteSchema,
     db: Session = Depends(get_db),
     current_user: CurrentUser = Depends(get_required_user),
 ):
     """
-    Update the paper note associated with this document
+    Update a note by its own ID.
     """
-    content = request.content
-    target_paper = paper_crud.get(
-        db, id=paper_id, user=current_user, update_last_accessed=True
-    )
-
-    if not target_paper:
-        raise HTTPException(status_code=404, detail=f"No document with id {paper_id}")
-
-    paper_note = paper_note_crud.get_paper_note_by_paper_id(
-        db, paper_id=paper_id, user=current_user
+    paper_note = paper_note_crud.get_note_by_id(
+        db, note_id=note_id, user=current_user
     )
 
     if not paper_note:
         raise HTTPException(
             status_code=404,
-            detail=f"No paper note associated with document ID {paper_id}",
+            detail=f"No paper note with id {note_id}",
         )
 
-    paper_note_to_update = PaperNoteUpdate(content=content)
+    paper_note_to_update = PaperNoteUpdate(content=request.content)
 
     updated_paper_note = paper_note_crud.update(
         db=db, db_obj=paper_note, obj_in=paper_note_to_update, user=current_user
@@ -315,7 +352,7 @@ async def update_paper_note(
     if not updated_paper_note:
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to update paper note for document ID {paper_id}",
+            detail=f"Failed to update note {note_id}",
         )
 
     track_event(
@@ -333,6 +370,30 @@ async def update_paper_note(
     )
 
     return JSONResponse(content=updated_paper_note.to_dict(), status_code=200)
+
+
+@paper_router.delete("/note/{note_id}")
+async def delete_paper_note(
+    note_id: str,
+    db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(get_required_user),
+):
+    """
+    Delete a note by its own ID.
+    """
+    paper_note = paper_note_crud.get_note_by_id(
+        db, note_id=note_id, user=current_user
+    )
+
+    if not paper_note:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No paper note with id {note_id}",
+        )
+
+    paper_note_crud.remove(db, id=note_id, user=current_user)
+
+    return JSONResponse(content={"deleted": note_id}, status_code=200)
 
 
 @paper_router.get("/conversation")
@@ -402,10 +463,11 @@ async def get_pdf(
         return JSONResponse(status_code=404, content={"message": "File not found"})
 
     should_check_doi = (not paper.doi) and (paper.title is not None)
-    is_cache_stale = (not paper.attempted_metadata_at) or (
-        paper.attempted_metadata_at
-        and (datetime.now(timezone.utc) - paper.attempted_metadata_at).days
-        >= CHECK_METADATA_INTERVAL_DAYS
+    _attempted = paper.attempted_metadata_at
+    if _attempted is not None and _attempted.tzinfo is None:
+        _attempted = _attempted.replace(tzinfo=timezone.utc)
+    is_cache_stale = (_attempted is None) or (
+        (datetime.now(timezone.utc) - _attempted).days >= CHECK_METADATA_INTERVAL_DAYS
     )
 
     try:
@@ -459,6 +521,7 @@ async def get_pdf(
         logger.exception("Error updating enriched data for paper %s", id, exc_info=True)
 
     paper_data["file_url"] = signed_url
+    paper_data["preview_url"] = s3_service.normalize_url(paper_data.get("preview_url"))
     paper_data["summary_citations"] = [  # type: ignore
         ResponseCitation.model_validate(citation).model_dump()
         for citation in paper.summary_citations or []

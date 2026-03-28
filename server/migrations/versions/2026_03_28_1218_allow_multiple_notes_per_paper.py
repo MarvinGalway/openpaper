@@ -30,6 +30,7 @@ def upgrade() -> None:
             paper_id CHAR(32) NOT NULL,
             content TEXT NOT NULL,
             created_at DATETIME DEFAULT (CURRENT_TIMESTAMP),
+            updated_at DATETIME DEFAULT (CURRENT_TIMESTAMP),
             user_id CHAR(32),
             PRIMARY KEY (id),
             FOREIGN KEY(paper_id) REFERENCES papers (id) ON DELETE CASCADE,
@@ -37,8 +38,8 @@ def upgrade() -> None:
         )
     """)
     op.execute("""
-        INSERT INTO paper_notes (id, paper_id, content, created_at, user_id)
-        SELECT id, paper_id, content, created_at, user_id
+        INSERT INTO paper_notes (id, paper_id, content, created_at, updated_at, user_id)
+        SELECT id, paper_id, content, created_at, updated_at, user_id
         FROM _paper_notes_old
     """)
     op.execute("DROP TABLE _paper_notes_old")
@@ -53,6 +54,7 @@ def downgrade() -> None:
             paper_id CHAR(32) NOT NULL,
             content TEXT NOT NULL,
             created_at DATETIME DEFAULT (CURRENT_TIMESTAMP),
+            updated_at DATETIME DEFAULT (CURRENT_TIMESTAMP),
             user_id CHAR(32),
             PRIMARY KEY (id),
             UNIQUE (paper_id),
@@ -61,8 +63,8 @@ def downgrade() -> None:
         )
     """)
     op.execute("""
-        INSERT INTO paper_notes (id, paper_id, content, created_at, user_id)
-        SELECT id, paper_id, content, created_at, user_id
+        INSERT INTO paper_notes (id, paper_id, content, created_at, updated_at, user_id)
+        SELECT id, paper_id, content, created_at, updated_at, user_id
         FROM _paper_notes_old
     """)
     op.execute("DROP TABLE _paper_notes_old")

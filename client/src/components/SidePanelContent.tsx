@@ -55,6 +55,7 @@ import { getAlphaHashToBackgroundColor, getInitials } from '@/lib/utils';
 import { WriterView } from '@/components/paper/WriterView';
 import { NotesPanel } from '@/components/paper/NotesPanel';
 
+type WriteSubview = { mode: 'list' } | { mode: 'editor'; noteId?: string };
 
 interface SidePanelContentProps {
     rightSideFunction: string;
@@ -137,7 +138,6 @@ export function SidePanelContent({
     const [errorState, setErrorState] = useState<{ failedUserMessage: string } | null>(null);
     const [isFetchingHistory, setIsFetchingHistory] = useState(true);
 
-    type WriteSubview = { mode: 'list' } | { mode: 'editor'; noteId?: string };
     const [writeSubview, setWriteSubview] = useState<WriteSubview>({ mode: 'list' });
 
     const messagesEndRef = useRef<HTMLDivElement | null>(null);

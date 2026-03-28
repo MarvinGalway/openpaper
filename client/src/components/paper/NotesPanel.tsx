@@ -18,7 +18,8 @@ interface NotesPanelProps {
 }
 
 function extractFirstLine(html: string): string {
-    const text = html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    const safe = html ?? '';
+    const text = safe.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
     const firstLine = text.split('\n')[0] ?? text;
     return firstLine.length > 60 ? firstLine.slice(0, 60) + '…' : firstLine || 'Untitled';
 }

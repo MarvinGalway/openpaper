@@ -902,7 +902,7 @@ export function SidePanelContent({
                         {
                             rightSideFunction === 'Write' && (
                                 <div className={`flex flex-col ${heightClass}`}>
-                                    <WriterView paperId={id} />
+                                    <WriterView paperId={id} onBack={() => {}} />
                                 </div>
                             )
                         }

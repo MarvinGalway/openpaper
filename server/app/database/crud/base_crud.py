@@ -1,4 +1,5 @@
 import logging
+import uuid as _uuid_module
 from datetime import datetime, timezone
 from typing import Any, Dict, Generic, List, Optional, Type, TypeVar, Union
 
@@ -6,6 +7,16 @@ from app.database.database import Base
 from app.schemas.user import CurrentUser
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
+
+
+def _coerce_id(value: Any) -> Any:
+    """Convert a UUID string to uuid.UUID so SQLAlchemy Uuid(as_uuid=True) columns accept it."""
+    if isinstance(value, str):
+        try:
+            return _uuid_module.UUID(value)
+        except (ValueError, AttributeError):
+            pass
+    return value
 
 # Type variable for SQLAlchemy models
 ModelType = TypeVar("ModelType", bound="Base")  # type: ignore
@@ -26,7 +37,7 @@ class CRUDBase(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
     def _filter_by_user(self, query, user: Optional[CurrentUser] = None):
         """Add user filter to query if model has user_id and user is provided"""
         if user and hasattr(self.model, "user_id"):
-            return query.filter(self.model.user_id == user.id)
+            return query.filter(self.model.user_id == _coerce_id(user.id))
         return query
 
     def get(
@@ -39,7 +50,7 @@ class CRUDBase(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
     ) -> Optional[ModelType]:
         """Get a single record by ID, optionally filtered by user"""
         try:
-            query = db.query(self.model).filter(self.model.id == id)
+            query = db.query(self.model).filter(self.model.id == _coerce_id(id))
             query = self._filter_by_user(query, user)
             if update_last_accessed and hasattr(self.model, "last_accessed_at"):
                 # Update last accessed timestamp if applicable
@@ -62,7 +73,7 @@ class CRUDBase(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
         RISK: This method should be used with caution as it bypasses user ownership checks. Use sparingly and only if absolutely necessary.
         """
         try:
-            return db.query(self.model).filter(self.model.id == id).first()
+            return db.query(self.model).filter(self.model.id == _coerce_id(id)).first()
         except Exception as e:
             logger.error(
                 f"Error retrieving {self.model.__name__} with ID {id}: {str(e)}",
@@ -101,7 +112,7 @@ class CRUDBase(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
             # Apply filters
             for field, value in filters.items():
                 if hasattr(self.model, field):
-                    query = query.filter(getattr(self.model, field) == value)
+                    query = query.filter(getattr(self.model, field) == _coerce_id(value))
 
             return query.first()
         except Exception as e:
@@ -128,7 +139,7 @@ class CRUDBase(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
             # Apply filters
             for field, value in filters.items():
                 if hasattr(self.model, field):
-                    query = query.filter(getattr(self.model, field) == value)
+                    query = query.filter(getattr(self.model, field) == _coerce_id(value))
 
             return query.offset(skip).limit(limit).all()
         except Exception as e:
@@ -211,7 +222,7 @@ class CRUDBase(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
     ) -> Optional[ModelType]:
         """Delete a record, optionally verifying user ownership"""
         try:
-            query = db.query(self.model).filter(self.model.id == id)
+            query = db.query(self.model).filter(self.model.id == _coerce_id(id))
             query = self._filter_by_user(query, user)
             obj = query.first()
             if obj:

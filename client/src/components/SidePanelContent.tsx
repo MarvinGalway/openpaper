@@ -53,6 +53,7 @@ import { useSubscription, getChatCreditUsagePercentage, isChatCreditAtLimit, isC
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
 import { getAlphaHashToBackgroundColor, getInitials } from '@/lib/utils';
 import { WriterView } from '@/components/paper/WriterView';
+import { NotesPanel } from '@/components/paper/NotesPanel';
 
 
 interface SidePanelContentProps {
@@ -135,6 +136,9 @@ export function SidePanelContent({
     const [currentLoadingMessageIndex, setCurrentLoadingMessageIndex] = useState(0);
     const [errorState, setErrorState] = useState<{ failedUserMessage: string } | null>(null);
     const [isFetchingHistory, setIsFetchingHistory] = useState(true);
+
+    type WriteSubview = { mode: 'list' } | { mode: 'editor'; noteId?: string };
+    const [writeSubview, setWriteSubview] = useState<WriteSubview>({ mode: 'list' });
 
     const messagesEndRef = useRef<HTMLDivElement | null>(null);
     const chatInputFormRef = useRef<HTMLFormElement | null>(null);
@@ -231,6 +235,11 @@ export function SidePanelContent({
         }
     }, [hasMoreMessages, isLoadingMoreMessages, conversationId, pageNumberConversationHistory, isFetchingHistory]);
 
+    useEffect(() => {
+        if (rightSideFunction !== 'Write') {
+            setWriteSubview({ mode: 'list' });
+        }
+    }, [rightSideFunction]);
 
 
     useEffect(() => {
@@ -902,7 +911,19 @@ export function SidePanelContent({
                         {
                             rightSideFunction === 'Write' && (
                                 <div className={`flex flex-col ${heightClass}`}>
-                                    <WriterView paperId={id} onBack={() => {}} />
+                                    {writeSubview.mode === 'list' ? (
+                                        <NotesPanel
+                                            paperId={id}
+                                            onEdit={(noteId) => setWriteSubview({ mode: 'editor', noteId })}
+                                            onNew={() => setWriteSubview({ mode: 'editor' })}
+                                        />
+                                    ) : (
+                                        <WriterView
+                                            paperId={id}
+                                            noteId={writeSubview.noteId}
+                                            onBack={() => setWriteSubview({ mode: 'list' })}
+                                        />
+                                    )}
                                 </div>
                             )
                         }

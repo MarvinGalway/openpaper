@@ -158,33 +158,6 @@ async def list_paper_notes(
     )
 
 
-@paper_router.get("/note")
-async def get_paper_note(
-    paper_id: str,
-    db: Session = Depends(get_db),
-    current_user: CurrentUser = Depends(get_required_user),
-):
-    """
-    Get the paper note associated with this document.
-    """
-    target_paper = paper_crud.get(
-        db, id=paper_id, user=current_user, update_last_accessed=True
-    )
-
-    if not target_paper:
-        raise HTTPException(status_code=404, detail=f"No document with id {paper_id}")
-
-    paper_note = paper_note_crud.get_paper_note_by_paper_id(
-        db, paper_id=paper_id, user=current_user
-    )
-
-    if paper_note:
-        return JSONResponse(content=paper_note.to_dict(), status_code=200)
-
-    raise HTTPException(
-        status_code=404, detail=f"Paper Note does not exist for document {paper_id}"
-    )
-
 
 @paper_router.get("/note/{note_id}")
 async def get_paper_note_by_id(
@@ -391,7 +364,18 @@ async def delete_paper_note(
             detail=f"No paper note with id {note_id}",
         )
 
-    paper_note_crud.remove(db, id=note_id, user=current_user)
+    track_event(
+        "paper_note_deleted",
+        properties={
+            "paper_id": str(paper_note.paper_id),
+            "note_id": str(paper_note.id),
+        },
+        user_id=str(current_user.id) if current_user else None,
+    )
+
+    removed = paper_note_crud.remove(db, id=note_id, user=current_user)
+    if not removed:
+        raise HTTPException(status_code=500, detail=f"Failed to delete note {note_id}")
 
     return JSONResponse(content={"deleted": note_id}, status_code=200)
 

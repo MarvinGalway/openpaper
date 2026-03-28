@@ -524,12 +524,10 @@ class PaperNote(Base):
     __tablename__ = "paper_notes"
 
     id = Column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    # Ensure each document has only one associated paper note
     paper_id = Column(
         Uuid(as_uuid=True),
         ForeignKey("papers.id", ondelete="CASCADE"),
         nullable=False,
-        unique=True,
     )
     content = Column(Text, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
